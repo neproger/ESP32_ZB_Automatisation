@@ -5,7 +5,7 @@
 > снимок. Слой обычный: Zigbee-исключение к нему не применяется.
 >
 > План: [V2_TO_RUST_PORTING_PLAN.md](../plan/V2_TO_RUST_PORTING_PLAN.md),
-> этап 1. Принципы: [V2_TO_RUST_PORTING_PRINCIPLES.md](../plan/V2_TO_RUST_PORTING_PRINCIPLES.md).
+> этап 1. Принципы: [V2_TO_RUST_PORTING_PRINCIPLES.md](../../plan/V2_TO_RUST_PORTING_PRINCIPLES.md).
 
 ## 1. Scope
 
@@ -259,7 +259,7 @@ subscribe/start services
 операцией.
 
 Read-only процедура проверки:
-[DOMAIN_PARTITION_DIAGNOSTIC.md](DOMAIN_PARTITION_DIAGNOSTIC.md).
+DOMAIN_PARTITION_DIAGNOSTIC.md (удалён, см. archive/README.md).
 Порядок явного сброса:
 [DOMAIN_RESET_PROCEDURE.md](DOMAIN_RESET_PROCEDURE.md).
 

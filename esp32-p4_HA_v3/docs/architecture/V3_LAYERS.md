@@ -19,7 +19,7 @@
 >
 > Главный принцип: [V2_TO_RUST_PORTING_PRINCIPLES.md](../plan/V2_TO_RUST_PORTING_PRINCIPLES.md).
 >
-> План реализации и порядок этапов: [V2_TO_RUST_PORTING_PLAN.md](../plan/V2_TO_RUST_PORTING_PLAN.md).
+> Исторический план портирования: [V2_TO_RUST_PORTING_PLAN.md](../archive/plan/V2_TO_RUST_PORTING_PLAN.md).
 >
 > Если документ V3 расходится с V2-контрактом, действует V2, пока расхождение не
 > оформлено как отдельное платформенное исключение. Такое исключение должно быть
@@ -27,7 +27,10 @@
 >
 > Предусмотренное исключение: Zigbee — текущая реализация на основе V2 + Z2M;
 > её архитектура может отличаться от Zigbee V2. См. раздел «Особенности
-> Zigbee-слоя» в [V2_TO_RUST_PORTING_PLAN.md](../plan/V2_TO_RUST_PORTING_PLAN.md).
+> Zigbee-слоя» в [V2_TO_RUST_PORTING_PLAN.md](../archive/plan/V2_TO_RUST_PORTING_PLAN.md).
+>
+> Пост-миграционная чистка и переход на единый canonical-протокол без
+> consumer-адаптеров: [V3_UNIFIED_PROTOCOL_CLEANUP.md](../plan/V3_UNIFIED_PROTOCOL_CLEANUP.md).
 
 ## 1. Неподвижные принципы
 
@@ -417,9 +420,9 @@ Display:
 
 ## 14. Соответствие V2 → V3
 
-Текущий аудит и статус каждого компонента:
-[V2_TO_V3_MAPPING.md](../audits/V2_TO_V3_MAPPING.md); активный порядок работ —
-[V2_TO_RUST_PORTING_PLAN.md](../plan/V2_TO_RUST_PORTING_PLAN.md).
+Исторический аудит и статус каждого компонента:
+[V2_TO_V3_MAPPING.md](../archive/audits/V2_TO_V3_MAPPING.md); текущий порядок работ —
+[V3_UNIFIED_PROTOCOL_CLEANUP.md](../plan/V3_UNIFIED_PROTOCOL_CLEANUP.md).
 
 Детали canonical-модели и потоков:
 [TARGET_ARCHITECTURE.md](TARGET_ARCHITECTURE.md).

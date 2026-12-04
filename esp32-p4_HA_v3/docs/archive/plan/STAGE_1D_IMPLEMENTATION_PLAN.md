@@ -356,4 +356,4 @@ P4 lock instrumentation is opt-in:
 .\tools\build-ha-app.ps1 -Features p4-lock-metrics
 ```
 
-The protocol is in `docs/plan/STAGE_1D_4_P4_VALIDATION.md`.
+The protocol is in `docs/archive/plan/STAGE_1D_4_P4_VALIDATION.md`.

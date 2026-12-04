@@ -7,7 +7,7 @@
 > `192.168.1.100`. Полная приёмка Stage 3 открыта до hardware scenarios.
 > Основание: [ZIGBEE_LAYER_AUDIT.md](../audits/ZIGBEE_LAYER_AUDIT.md).
 > План: [V2_TO_RUST_PORTING_PLAN.md](V2_TO_RUST_PORTING_PLAN.md).
-> Принципы: [V2_TO_RUST_PORTING_PRINCIPLES.md](V2_TO_RUST_PORTING_PRINCIPLES.md).
+> Принципы: [V2_TO_RUST_PORTING_PRINCIPLES.md](../../plan/V2_TO_RUST_PORTING_PRINCIPLES.md).
 
 ## 1. Цель
 

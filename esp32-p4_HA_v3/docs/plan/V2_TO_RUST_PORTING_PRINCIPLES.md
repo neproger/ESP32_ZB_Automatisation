@@ -2,7 +2,7 @@
 
 > Статус: **главный принцип проекта**.
 > Источник проверенного поведения — `esp32-p4_HA_v2`.
-> Рабочий план — [V2_TO_RUST_PORTING_PLAN.md](V2_TO_RUST_PORTING_PLAN.md).
+> Исторический план портирования — [V2_TO_RUST_PORTING_PLAN.md](../archive/plan/V2_TO_RUST_PORTING_PLAN.md).
 
 ## 1. Цель
 

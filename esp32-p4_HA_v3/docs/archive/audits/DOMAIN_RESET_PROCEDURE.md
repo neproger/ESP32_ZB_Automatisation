@@ -7,7 +7,7 @@
 > выполняется.
 >
 > Связанные документы:
-> [DOMAIN_PARTITION_DIAGNOSTIC.md](DOMAIN_PARTITION_DIAGNOSTIC.md),
+> DOMAIN_PARTITION_DIAGNOSTIC.md (удалён, см. archive/README.md),
 > [DOMAIN_PERSISTENCE_AUDIT.md](DOMAIN_PERSISTENCE_AUDIT.md).
 
 ## 1. Жёсткие условия
@@ -40,7 +40,7 @@ dump → decision → erase domain → flash Stage 1 → boot Stage 1
 
 Использовать read-only процедуру:
 
-[DOMAIN_PARTITION_DIAGNOSTIC.md](DOMAIN_PARTITION_DIAGNOSTIC.md)
+DOMAIN_PARTITION_DIAGNOSTIC.md (удалён, см. archive/README.md)
 
 Сохранить:
 

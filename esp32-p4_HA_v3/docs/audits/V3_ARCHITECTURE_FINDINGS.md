@@ -1,0 +1,259 @@
+# V3 — реестр архитектурных проблем
+
+> Статус: **open; аудит 2026-12-04, код не менялся**.
+> Это перечень проблем, а не план рефакторинга.
+> План исправлений и порядок шагов:
+> [V3_UNIFIED_PROTOCOL_CLEANUP.md](../plan/V3_UNIFIED_PROTOCOL_CLEANUP.md).
+> Единый протокол и удаление consumer-адаптера ведутся отдельно, в пакете A
+> этого плана.
+
+## 1. Сводка
+
+Всего 18 пунктов: **2 Must fix, 12 Should fix, 4 Nice to have**.
+
+| ID | Приоритет | Тип | Модуль | Кратко | Работа |
+|---|---|---|---|---|---|
+| F1 | Must fix | parity | `ha-web` | Web теряет boolean-команды | A3 |
+| F2 | Must fix | parity | `ha-app`/`ha-automation` | Automation может сработать на boot-фактах | C1 |
+| F3 | Should fix | architecture | `ha-app`/`ha-zigbee-service`/`native_net` | Domain storage принадлежит Zigbee | B1 |
+| F4 | Should fix | architecture/perf | `ha-domain` | Dispatcher держит Domain-lock во время рассылки | B2 |
+| F5 | Should fix | reliability | `ha-app` | Ошибки старта сервисов игнорируются | C2 |
+| F6 | Should fix | ABI/modularity | `ha-device`/`ha-model` | Device вручную разбирает canonical records | D1 |
+| F7 | Should fix | correctness | `ha-display` | Подписка идёт после initial read | C3 |
+| F8 | Should fix | ABI/test | `ha-web`/`web-ui` | Схема продублирована в Rust и JS | A2 |
+| F9 | Should fix | architecture/test | `ha-web-actions` | Лишний consumer-адаптер вне workspace | A1 |
+| F10 | Should fix | perf/doc | `ha-web-service` | `/model.bin` пересобирается на каждый запрос | E1 |
+| F11 | Should fix | memory/parity | `ha-domain` | Payload ring аллоцирует каждый payload | B3 |
+| F12 | Should fix | correctness | `ha-web-service` | Snapshot молча пропускает таблицу | E2 |
+| F13 | Should fix | test/guard | `ha-schema`/`ha-domain` | Нет проверки capacity vs лимит snapshot | D2 |
+| F14 | Should fix | contract/docs | `ha-domain` | Документ и Cargo расходятся по `ha-model` | B4 |
+| F15 | Nice to have | modularity | `ha-device` | Один файл на lifecycle и removal | F1 |
+| F16 | Nice to have | build/lean | `z2m-rs` | Монолит generated-кода | F2 |
+| F17 | Nice to have | perf | `ha-web-service` | Аллокации на каждый факт в Web | E3 |
+| F18 | Nice to have | robustness | `ha-web-service` | Нет проверки версии Web-кадра | E4 |
+
+## 2. Must fix
+
+### F1. Web теряет boolean-команды
+
+- **Где:** `crates/ha-web/src/lib.rs:181-189`.
+- **Что не так:** `parse_property_command` принимает `i32/u32/f32/enum`, но не
+  `VALUE_KIND.BOOL`; `CanonicalCommand::decode` в
+  `crates/ha-model/src/canonical/command.rs:55-56` bool принимает.
+- **Сценарий:** клиент отправляет `COMMAND_VALUE.SCALAR` +
+  `VALUE_KIND.BOOL`; Web молча отбрасывает команду, устройство не получает
+  intent.
+- **Почему важно:** это canonical ABI, а не UI-деталь. V2-совместимый клиент
+  или будущий виджет с bool-командой не работает.
+- **Исправление:** добавить `1 => Value::bool(bits != 0)` и тест. Шаг A3.
+
+### F2. Automation может сработать на boot-фактах
+
+- **Где:** `crates/ha-app/src/main.rs:57-91`,
+  `crates/ha-domain/src/domain.rs:53-54`,
+  `crates/ha-automation/src/task.rs:108-122`,
+  `crates/ha-automation/src/lib.rs:489`.
+- **Что не так:** Zigbee стартует и публикует восстановленные state-факты до
+  dispatcher. Dispatcher стартует позже, но до Automation. Cursor Journal
+  начинается с `1`, поэтому Automation получает boot-факты. Для
+  `EDGE_RISING` первый факт считается изменением (`!known`).
+- **Сценарий:** перезагрузка; правило со state-триггером срабатывает на
+  восстановленном значении и включает свет/розетку. В V2 dispatcher стартует
+  раньше Zigbee, поэтому такого обычно нет.
+- **Почему важно:** плавающее поведение «само включилось после reboot».
+- **Исправление:** вернуть V2-порядок `dispatcher → Zigbee → Automation` или
+  перед подпиской Automation перевести cursor на голову Journal. Шаг C1.
+
+## 3. Should fix
+
+### F3. Domain storage принадлежит Zigbee
+
+- **Где:** `crates/ha-zigbee-service/src/store.rs:85-119`,
+  `crates/ha-app/src/main.rs:23`,
+  `crates/ha-app/native_net/ha_store.c:59-70`.
+- **Что не так:** `DomainStorageProvider` и C-функции раздела `domain` лежат
+  в Zigbee-сервисе и `native_net`.
+- **Сценарий:** отключение Zigbee или замена Wi-Fi-компонента ломает
+  Domain persistence; host-тест storage невозможен без Zigbee-крейта.
+- **Почему важно:** нарушена граница «Domain не знает adapter».
+- **Исправление:** вынести provider и C-обёртки в `ha-platform` или
+  `native_storage`; в Zigbee оставить только `mstore`. Шаг B1.
+
+### F4. Dispatcher держит Domain-lock во время рассылки
+
+- **Где:** `crates/ha-domain/src/handle.rs:170-171`,
+  `crates/ha-domain/src/dispatch.rs:57-89`.
+- **Что не так:** `DomainHandle::dispatch_once` держит `Mutex<Domain>` и
+  внутри делает `try_send` всем подписчикам.
+- **Сценарий:** burst отчётов; producer ждёт, пока dispatcher разошлёт все
+  накопленные факты. `V3_LAYERS.md` §4.2 запрещает держать Domain-lock.
+- **Почему важно:** задержки отчётов и Web-команд под нагрузкой.
+- **Исправление:** под lock копировать пачку фактов и `SyncSender`, отпускать
+  guard, отправлять вне lock. Шаг B2.
+
+### F5. Ошибки старта сервисов игнорируются
+
+- **Где:** `crates/ha-app/src/main.rs:54-91`.
+- **Что не так:** ошибки config/Zigbee/Wi-Fi/Display/System/Automation только
+  логируются; V2 `start_step` останавливал boot.
+- **Сценарий:** отказ C6/UART; Web и Display работают, Zigbee-устройств нет;
+  система выглядит полуживой без явного статуса.
+- **Почему важно:** отказ оборудования маскируется под «пустой интерфейс».
+- **Исправление:** вернуть `Result` из `start`, выбрать fatal/degraded
+  политику. Шаг C2.
+
+### F6. Device вручную разбирает canonical records
+
+- **Где:** `crates/ha-device/src/lib.rs:208-219,276,302,327`;
+  `crates/ha-model/src/canonical/records.rs:124`.
+- **Что не так:** `decode_device` и чтение owner Entity дублируют offsets;
+  у `LogicalDeviceRecord` нет `decode`.
+- **Сценарий:** изменение ABI нужно править в двух местах; повреждённая
+  запись с мусором в reserved принимается как валидная.
+- **Почему важно:** один источник истины для ABI.
+- **Исправление:** добавить `LogicalDeviceRecord::decode`, использовать
+  `EntityRecord::decode`. Шаг D1.
+
+### F7. Display подписывается после initial read
+
+- **Где:** `crates/ha-display/src/state.rs:32-35`.
+- **Что не так:** `initial_read` и `rebuild` идут до `subscribe_channel`.
+- **Сценарий:** Wi-Fi/weather факт приходит между чтением и подпиской;
+  Display показывает старое значение до следующего изменения.
+- **Почему важно:** stale-баг на boot, который трудно воспроизвести.
+- **Исправление:** сначала подписка, затем initial read. Шаг C3.
+
+### F8. Схема Web продублирована в Rust и JS
+
+- **Где:** `crates/ha-web/src/lib.rs:51-124`,
+  `web-ui/src/proto.js:20-72`,
+  `web-ui/src/model.js:129-133`.
+- **Что не так:** ID, размеры и layout заданы дважды; JS ничем не проверяется.
+- **Сценарий:** меняем record layout; Rust-тесты зелёные, браузер молча
+  читает не то.
+- **Почему важно:** ABI-дрейф ловится только глазами.
+- **Исправление:** генерировать JS-константы из `ha-model` или добавить
+  golden-тест. Шаг A2.
+
+### F9. `ha-web-actions` — лишний consumer-адаптер
+
+- **Где:** `crates/ha-web-actions/`, `crates/ha-web/src/lib.rs` (`Actions`),
+  `crates/ha-app/src/main.rs`.
+- **Что не так:** Web Action переводится в Domain/config/Device через
+  отдельный адаптер; это второй смысловой слой. В V2 `web_commands.c`
+  вызывал Domain/Device напрямую.
+- **Сценарий:** любое изменение Web-команды требует правок в адаптере;
+  маппинг не входит в workspace-тесты.
+- **Почему важно:** нарушает принцип «один язык системы».
+- **Исправление:** прямой dispatcher в `ha-web-service`, удалить
+  `ha-web-actions` и `ha_web::Actions`. Шаг A1.
+
+### F10. `/model.bin` пересобирается на каждый запрос
+
+- **Где:** `crates/ha-web-service/src/lib.rs:418-430`.
+- **Что не так:** handler каждый раз делает snapshot model-таблиц и собирает
+  blob; Stage 6 decision обещал lazy rebuild.
+- **Сценарий:** несколько клиентов/reload — повторные аллокации и чтения
+  Domain.
+- **Почему важно:** лишняя работа и heap-churn на ESP.
+- **Исправление:** кэш blob + инвалидация по model-фактам. Шаг E1.
+
+### F11. Payload ring аллоцирует каждый payload
+
+- **Где:** `crates/ha-domain/src/domain.rs:19`,
+  `crates/ha-domain/src/journal.rs:18`.
+- **Что не так:** `Ring<Box<[u8]>>` вместо V2 fixed `8 × 64 B`.
+- **Сценарий:** частые events/weather → heap-аллокации и фрагментация.
+- **Почему важно:** V2 специально держал fixed slots.
+- **Исправление:** `Ring<PayloadSlot>` с `[u8; 64]` и длиной. Шаг B3.
+
+### F12. Snapshot молча пропускает таблицу
+
+- **Где:** `crates/ha-web-service/src/snapshot.rs:14-15`.
+- **Что не так:** при ошибке `entity_snapshot` делается `continue`;
+  клиент получает `200` и неполный snapshot. `build_model_blob` в той же
+  ситуации отдаёт `500`.
+- **Сценарий:** OOM/переполнение одной таблицы → Web показывает неполную
+  картину как норму.
+- **Почему важно:** скрытая потеря данных на клиенте.
+- **Исправление:** вернуть `Result` и отдавать явную ошибку. Шаг E2.
+
+### F13. Нет проверки capacity vs лимит snapshot
+
+- **Где:** `crates/ha-domain/src/entity.rs:29,248`,
+  `crates/ha-schema/src/lib.rs:13-23`.
+- **Что не так:** `ENTITY_SNAPSHOT_MAX_BYTES = 16 КБ`; `AUTOMATION` уже
+  32 × 464 = 14 848 байт.
+- **Сценарий:** поднимаем capacity до 36 — snapshot падает, Web (F12)
+  молча пропускает таблицу.
+- **Почему важно:** «безобидное» увеличение ёмкости ломает Web/Display.
+- **Исправление:** тест в `ha-schema` на
+  `capacity * (key_size + record_size) <= max`. Шаг D2.
+
+### F14. Документ и Cargo расходятся по `ha-model`
+
+- **Где:** `crates/ha-domain/Cargo.toml:11`,
+  `crates/ha-domain/src/fact.rs:3`,
+  `docs/architecture/V3_LAYERS.md:130`.
+- **Что не так:** `V3_LAYERS` говорит «Domain не включает ha-model», а
+  Domain зависит от `Value/ValueType`.
+- **Сценарий:** новый разработчик «исправляет» одно из двух и ломает
+  другое.
+- **Почему важно:** контракт слоёв должен быть однозначным.
+- **Исправление:** перенести `Value/ValueType` в Domain или обновить
+  контракт. Шаг B4.
+
+## 4. Nice to have
+
+### F15. `ha-device` — один файл на два job
+
+- **Где:** `crates/ha-device/src/lib.rs` (~1200 строк).
+- **Что не так:** lifecycle (`register/bind/rename`) и removal
+  (`prepare/invoke/remove_canonical`) смешаны.
+- **Сценарий:** ошибка в removal-плане требует чтения всего файла.
+- **Исправление:** `lifecycle.rs` + `removal.rs`, без изменения поведения.
+  Шаг F1.
+
+### F16. `z2m-rs` — монолит generated-кода
+
+- **Где:** `crates/z2m-rs/src/generated` (~100 тыс. строк).
+- **Что не так:** все профили компилируются одним крейтом.
+- **Сценарий:** любое изменение каталога пересобирает всё; в образ попадают
+  неиспользуемые профили.
+- **Исправление:** feature-gate по семействам или генерация только нужного
+  каталога. Шаг F2.
+
+### F17. Web hot path аллоцирует на каждый факт
+
+- **Где:** `crates/ha-web-service/src/lib.rs:271-336`.
+- **Что не так:** `drain` делает `vec![0; record_len]`, `upsert` — новый
+  `Vec`, `broadcast_one` — frame.
+- **Сценарий:** burst отчётов → heap-churn.
+- **Исправление:** переиспользовать bounded-буфер. Шаг E3.
+
+### F18. Нет проверки версии Web-кадра
+
+- **Где:** `crates/ha-web-service/src/lib.rs:461-475`.
+- **Что не так:** проверяется команда, но не `buf[0] == VER`.
+- **Сценарий:** кадр чужой версии принимается как текущий; диагностика
+  старых клиентов хуже.
+- **Исправление:** отвергать чужую версию до разбора. Шаг E4.
+
+## 5. Как закрываем
+
+- Один пункт — один маленький коммит.
+- Перед fix — тест или P4 smoke-сценарий, который ловит проблему.
+- После каждого шага: `cargo test --workspace`, clippy,
+  `tools/check-domain-api.ps1`, при необходимости `build-ha-app.ps1`.
+- F1 и F9 связаны с протоколом: F9 закрывается в пакете A
+  ([V3_UNIFIED_PROTOCOL_CLEANUP.md](../plan/V3_UNIFIED_PROTOCOL_CLEANUP.md)),
+  F1 — как отдельный быстрый fix.
+- F3–F14 не меняют canonical ABI и внешнее поведение; их можно делать
+  параллельно с протоколом, если не трогают те же файлы.
+
+## 6. Что не входит
+
+- Сам план удаления `ha-web-actions` и перехода на единый canonical-протокол
+  описан отдельно; здесь только зафиксирована проблема F9.
+- Новые фичи и оптимизации, которых не было в аудите.
+- Миграция данных и изменение canonical layout.

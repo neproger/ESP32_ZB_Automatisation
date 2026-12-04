@@ -1,7 +1,7 @@
 # HA V2 → Rust: план портирования
 
 > Статус: **единственный активный план работ**.
-> Главный принцип: [V2_TO_RUST_PORTING_PRINCIPLES.md](V2_TO_RUST_PORTING_PRINCIPLES.md).
+> Главный принцип: [V2_TO_RUST_PORTING_PRINCIPLES.md](../../plan/V2_TO_RUST_PORTING_PRINCIPLES.md).
 >
 > Источник истины — фактическая реализация и проверенное поведение
 > `esp32-p4_HA_v2`, а не текущий Rust-код и не черновики новой архитектуры.
@@ -486,6 +486,9 @@ V2+Z2M; полезные существующие Rust-улучшения сох
 Wi-Fi/System/Zigbee hardware gates приняты оператором. Открытые пункты —
 только эксплуатационные (24h soak, release, Zigbee P4 scenarios).
 
+Пост-миграционная архитектурная чистка и переход на единый canonical-протокол
+ведутся отдельно: [V3_UNIFIED_PROTOCOL_CLEANUP.md](../../plan/V3_UNIFIED_PROTOCOL_CLEANUP.md).
+
 Исторические детали этапов ниже сохранены как журнал.
 
 Краткий журнал этапов:
@@ -517,7 +520,7 @@ production `with_mut` и документированные адаптации.
 
 Старые Stage 1 материалы сохранены для истории:
 [DOMAIN_PERSISTENCE_AUDIT.md](../audits/DOMAIN_PERSISTENCE_AUDIT.md),
-[DOMAIN_PARTITION_DIAGNOSTIC.md](../audits/DOMAIN_PARTITION_DIAGNOSTIC.md),
+DOMAIN_PARTITION_DIAGNOSTIC.md (удалён, см. archive/README.md),
 [DOMAIN_RESET_PROCEDURE.md](../audits/DOMAIN_RESET_PROCEDURE.md).
 
 ## 7. Критерии завершения всего портирования

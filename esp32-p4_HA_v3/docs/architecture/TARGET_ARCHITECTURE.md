@@ -3,7 +3,7 @@
 > Статус: **детализация canonical-модели и потоков для V3**.
 > V3 — это Rust-порт архитектуры V2, а не новая эволюционная ступень.
 > Главный архитектурный контракт: [V3_LAYERS.md](V3_LAYERS.md).
-> Аудит V2 → V3: [V2_TO_V3_MAPPING.md](../audits/V2_TO_V3_MAPPING.md).
+> Аудит V2 → V3: [V2_TO_V3_MAPPING.md](../archive/audits/V2_TO_V3_MAPPING.md).
 > Текущий V3 местами ещё не соответствует эталону V2 (см. mapping).
 >
 > Основа — проверенная модель V2:
@@ -13,7 +13,7 @@
 >
 > При расхождении по слоям/runtime действует `V3_LAYERS.md`, по canonical-контракту —
 > этот документ, а по архитектурному эталону — V2. Исключение: Zigbee —
-> текущая реализация V2+Z2M; см. [V2_TO_RUST_PORTING_PLAN.md](../plan/V2_TO_RUST_PORTING_PLAN.md),
+> текущая реализация V2+Z2M; см. [V2_TO_RUST_PORTING_PLAN.md](../archive/plan/V2_TO_RUST_PORTING_PLAN.md),
 > раздел «Особенности Zigbee-слоя».
 
 ## 1. Главный принцип
@@ -398,9 +398,8 @@ Subscriber:     inbox → прочитать state/payload → своя рабо
 ## 12. Исторический статус
 
 Исторический срез несоответствий и порядок миграции в этом документе не ведутся:
-текущее состояние и расхождения — [V2_TO_V3_MAPPING.md](../audits/V2_TO_V3_MAPPING.md),
-порядок работ и DoD — [V2_TO_RUST_PORTING_PLAN.md](../plan/V2_TO_RUST_PORTING_PLAN.md).
-Критерии приёмки — сценарии этапа 6 плана.
+исторический аудит — [V2_TO_V3_MAPPING.md](../archive/audits/V2_TO_V3_MAPPING.md),
+текущий порядок работ и DoD — [V3_UNIFIED_PROTOCOL_CLEANUP.md](../plan/V3_UNIFIED_PROTOCOL_CLEANUP.md).
 
 ## 13. Критерии готовности
 

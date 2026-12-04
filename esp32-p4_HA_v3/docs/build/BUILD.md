@@ -60,7 +60,7 @@ P4 lock instrumentation (opt-in):
 ```
 
 Feature добавляет `p4-lock` probe и счётчики Domain lock. Протокол испытаний —
-`docs/plan/STAGE_1D_4_P4_VALIDATION.md`.
+`docs/archive/plan/STAGE_1D_4_P4_VALIDATION.md`.
 
 ### Прошивка
 
