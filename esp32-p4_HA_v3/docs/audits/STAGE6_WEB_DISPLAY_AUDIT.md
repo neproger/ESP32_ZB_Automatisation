@@ -1,10 +1,12 @@
 # Stage 6.0 — Web + Display Audit
 
-> Статус: **audit only; implementation не начат**.
+> Статус: **historical audit; Stage 6.1–6.5 implemented, P4 smoke passed**.
+> Физический тач подтверждён длительной работой; итоговая приёмка —
+> [STAGE8_ACCEPTANCE.md](STAGE8_ACCEPTANCE.md).
 > Источники V2: `esp32-p4_HA_v2/docs/services/WEB.md`,
 > `WEB_PROTOCOL.md`, `esp32-p4_HA_v2/web/src/*`, `esp32-p4_HA_v2/display/src/*`.
-> Rust: `crates/ha-web`, `crates/ha-app/src/web.rs`, `crates/ha-app/src/display.rs`,
-> `crates/ha-app/src/main.rs`.
+> Rust: `crates/ha-web`, `crates/ha-web-service`, `crates/ha-web-actions`,
+> `crates/ha-display`. Пути `ha-app/src/*` ниже — снимок до split.
 
 ## 1. Граница Stage 6
 

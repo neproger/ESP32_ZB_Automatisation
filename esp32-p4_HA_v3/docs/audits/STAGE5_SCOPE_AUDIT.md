@@ -1,6 +1,7 @@
 # Stage 5 — Scope and Dependencies: Wi-Fi + System
 
-> Статус: **implementation complete; clean build, initial P4 smoke, WEATHER_CHANGED и autoconnect passed; reconnect/backoff pending**.
+> Статус: **historical; implementation complete; P4 smoke, WEATHER_CHANGED,
+> autoconnect и reconnect/backoff приняты оператором**.
 > Основание: [V2_TO_RUST_PORTING_PLAN.md](../plan/V2_TO_RUST_PORTING_PLAN.md),
 > V2 `docs/services/WIFI.md`, `docs/services/SYSTEM.md`,
 > `docs/architecture/V3_LAYERS.md`.
@@ -16,7 +17,7 @@
 | Correct `SOURCE_SYSTEM`/`SOURCE_WIFI` metadata | New services/traits/mechanisms not in V2 |
 | Remove System/Wi-Fi business publication from `main` | C3 firmware changes unless a hardware blocker requires them |
 | Host tests + P4 smoke | Stage 3 hardware acceptance |
-| Перенос Wi-Fi/System service ownership в `ha-wifi`/`ha-system` | Ownership остаётся в `ha-app` до Stage 7 |
+| Перенос Wi-Fi/System service ownership в `ha-wifi`/`ha-system` | Закрыто Stage 7: ownership в `ha-wifi`/`ha-system` |
 
 Display не мигрируем: текущий Display уже читает `WIFI_SCAN`/`WIFI_STATUS`
 из Domain и не должен получить новых прямых radio calls.

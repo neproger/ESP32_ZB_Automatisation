@@ -58,32 +58,37 @@ main       composition root
 Готовые или в основном готовые компоненты:
 
 - `crates/ha-model` — canonical ABI и fixed records;
+- `crates/ha-schema` — Domain manifest (capacity/backing/persist_key);
 - `crates/micro-db` — Table, Ring, Flash, RegionManager, RAM/Flash backends;
 - `crates/ha-domain` — Entity Store, Journal, payload ring, dispatcher,
   commands, restore/maintenance API;
-- `crates/ha-device` — lifecycle/ownership API;
-- `crates/ha-automation` — rule engine;
-- `crates/ha-wifi` — Wi-Fi service;
-- `crates/ha-web` — canonical wire framing;
+- `crates/ha-device` — lifecycle/ownership API и removal cascade;
+- `crates/ha-config` — seed/CRUD/rename/removal;
+- `crates/ha-automation` — rule engine + subscriber task;
+- `crates/ha-wifi` — Wi-Fi service и команды;
+- `crates/ha-system` — SNTP/GeoIP/weather/ticks;
+- `crates/ha-web`, `crates/ha-web-service`, `crates/ha-web-actions` —
+  canonical wire, HTTP/WS и inbound adapter;
+- `crates/ha-display` — LVGL client;
 - `crates/zigbee-devices`, `crates/z2m-rs`, `crates/zigbee-exec`,
-  `crates/zigbee-frames` — Zigbee adapter;
+  `crates/zigbee-frames`, `crates/ha-zigbee-service` — Zigbee adapter;
 - `crates/ha-app` — composition root, C bridges и запуск сервисов.
 
 ### 2.3. Фактическое состояние портирования
 
 | Слой V2 | Rust | Состояние |
 |---|---|---|
-| `ha_model` | `ha-model` | ABI готов; есть consumer-side дублирование offsets |
+| `ha_model` | `ha-model` | ABI готов; host parity tests зелёные |
 | `mstore` | `micro-db` | примитивы готовы и покрыты host-тестами |
-| `domain` | `ha-domain` | core + Domain-owned persistence/restore готовы; hardware unique gate открыт |
-| `device` | `ha-device` + `zigbee_service` | Stage 2 закрыт: lifecycle в `ha-device`, adapter — только projection |
-| `zigbee` | `zigbee-*` + `ha-app` | особый слой V2 + Z2M; текущая архитектура сохраняется; закрываются gaps относительно собственной цели |
-| `automation` | `ha-automation` + `automation_task` | Stage 4 complete; task/inbox/ABI parity закрыт |
-| `web` | `ha-web` + `ha-web-service` | protocol + V2 snapshot/delta/service готовы |
-| `display` | `ha-display` | Stage 6 complete; physical touch deferred |
-| `system` | `ha-system` | Stage 5: SNTP/time/ticks/GeoIP/location/weather done; validation pending |
-| `wifi` | `ha-app/wifi.rs` + `native_net` | status/scan/known cleanup запушен; reconnect/backoff и System gates открыты |
-| `main` | `ha-app/main.rs` | Stage 5: only composition root, no Wi-Fi/System publication |
+| `domain` | `ha-domain` | core + Domain-owned persistence/restore готовы; hardware gate принят |
+| `device` | `ha-device` | Stage 2 закрыт: lifecycle в `ha-device`, adapter — только projection |
+| `zigbee` | `zigbee-*` + `ha-zigbee-service` | особый слой V2 + Z2M; текущая архитектура сохраняется; functional gaps — по цели V2+Z2M |
+| `automation` | `ha-automation` | Stage 4 complete; task/inbox/ABI parity закрыт |
+| `web` | `ha-web` + `ha-web-service` + `ha-web-actions` | protocol + V2 snapshot/delta/service готовы |
+| `display` | `ha-display` | Stage 6 complete; тач подтверждён оператором |
+| `system` | `ha-system` | Stage 5 complete: SNTP/time/ticks/GeoIP/location/weather приняты |
+| `wifi` | `ha-wifi` + `native_net` | Stage 5 complete: scan/connect/known/status, autoconnect приняты |
+| `main` | `ha-app/main.rs` | Stage 7 complete: только composition root, без drains |
 
 ### 2.4. Известные расхождения, которые нельзя закреплять как новую архитектуру
 
@@ -92,13 +97,14 @@ main       composition root
    `restore_domain`/`DOMAIN_DB` удалены.
 2. **Manifest backing — закрыто Stage 1.** `Logical Device`/`Entity`/
    `Capabilities` — RAM; persistent config соответствует V2.
-3. **Main orchestration — Stage 7.** `main` всё ещё вызывает `intake`,
-   `system::take`, `display::take_nav`, `wifi::take_scan`, `capabilities::take`.
+3. **Main orchestration — закрыто Stage 7.** `intake`/`runtime` удалены;
+   `main` только собирает и запускает, ничего не дренирует.
 4. **Canonical lifecycle — закрыто Stage 2.** Zigbee adapter не создаёт и не
    удаляет Logical Device/Entity/Capabilities; lifecycle в `ha-device`.
-5. **Canonical parsing — Stage 4/6.** `ha-automation`, `ha-web`, display и main
-   местами разбирают fixed records вручную вместо `ha-model` структур.
-6. **Источники фактов.** Часть System/UI-записей помечается `SOURCE_ZIGBEE`.
+5. **Canonical parsing — закрыто Stage 4/6.** Правила, Web и Display читают
+   fixed records через `ha-model`; ручные offsets остались только в тестах ABI.
+6. **Источники фактов — закрыто.** Config/removal получают `origin`;
+   System/UI больше не штампуют `SOURCE_ZIGBEE`.
 7. **Zigbee functional gaps.** `Binding.confirmed` не обновляется после
    configure; report любого значения снимает desired state; transport bridge
    поддерживает не все стандартные ZCL команды. Это дефекты текущей
@@ -326,6 +332,13 @@ Domain.
 
 ### Этап 7 — Composition root и runtime ownership
 
+> Статус: **complete**. `runtime.rs`/`intake.rs` удалены; `ha-app/src` содержит
+> только `main.rs`; services владеют задачами, inbox и командами.
+> Порядок старта: V3 запускает dispatcher после Wi-Fi/Display/System и до
+> Automation. Это принятая адаптация: Journal cursor стартует с головы, history
+> replay нет, а Automation — единственный подписчик, который не должен пропустить
+> boot-факты. V2-порядок `dispatcher → services` не копируется буквально.
+
 **Исходный слой V2:** `main`.
 
 **Назначение:** только сборка, регистрация, запуск задач.
@@ -346,6 +359,12 @@ dispatcher before subscribers, no main drains.
 диспетчером.
 
 ### Этап 8 — Проверка V2-сценариев
+
+> Статус: **complete**. Host-матрица и P4-доказательства —
+> [STAGE8_ACCEPTANCE.md](../audits/STAGE8_ACCEPTANCE.md).
+> Display/тач работают больше двух месяцев, Web работает; Zigbee hardware
+> scenarios, 24h soak и release — отложенные эксплуатационные проверки, не
+> архитектурный долг.
 
 **Назначение:** доказать эквивалентность на host и P4.
 
@@ -459,48 +478,38 @@ Zigbee — единственное заранее предусмотренно�
 V2+Z2M; полезные существующие Rust-улучшения сохраняем после технической
 оценки. Это не разрешение на произвольное расширение архитектуры.
 
-## 6. Текущая задача
+## 6. Текущий статус
 
-**Текущая задача: Stage 6.5 P4 smoke pass; Display и Web ревизованы: вынесены
-модули, public API сужен; Web snapshot/model.bin/LOCATION delta перепроверены.
-Физический touch callback отдельно не проверялся.**
+**Портирование Stages 1–8 завершено.** Итоговая приёмка —
+[STAGE8_ACCEPTANCE.md](../audits/STAGE8_ACCEPTANCE.md): host-тесты зелёные,
+`check-domain-api` зелёный, Display/тач и Web подтверждены длительной работой,
+Wi-Fi/System/Zigbee hardware gates приняты оператором. Открытые пункты —
+только эксплуатационные (24h soak, release, Zigbee P4 scenarios).
 
-Stage 3: **Host Verified / Hardware Acceptance Pending**.
-Stage 4 complete; Stage 5: implementation complete, clean build и initial P4 smoke прошли;
-WEATHER_CHANGED и autoconnect после reboot подтверждены; reconnect/backoff открыт.
-P4 evidence: после reboot autoconnect к `ITPod` → IP `192.168.1.100`;
-WebSocket EVENT id=8 (`WEATHER_CHANGED`) получен при смене локации и не получен
-при повторном weather-запросе с тем же condition.Аудит Stage 5: [STAGE5_SCOPE_AUDIT.md](../audits/STAGE5_SCOPE_AUDIT.md).
-Ownership: [STAGE5_OWNERSHIP_DECISION.md](STAGE5_OWNERSHIP_DECISION.md).
-Аудит Stage 4: [AUTOMATION_LAYER_AUDIT.md](../audits/AUTOMATION_LAYER_AUDIT.md).
-ТЗ Stage 4: [STAGE_4_IMPLEMENTATION_SPEC.md](STAGE_4_IMPLEMENTATION_SPEC.md).
-Аудит Stage 3: [ZIGBEE_LAYER_AUDIT.md](../audits/ZIGBEE_LAYER_AUDIT.md).
-ТЗ: [STAGE_3_IMPLEMENTATION_SPEC.md](STAGE_3_IMPLEMENTATION_SPEC.md).
-Реализованы 3.1–3.5; workspace tests, static checks и firmware build прошли.
-Queue unit test перенесён в host-run интеграционный тест и проходит.
-P4 boot resolved: был прошит промежуточный `libespidf.bin` с пустым
-`app_main`; после прошивки финального `debug/ha-app` приложение стартует,
-Wi-Fi получает `192.168.1.100`. Stage 3 hardware scenarios ещё не выполнены.
+Исторические детали этапов ниже сохранены как журнал.
 
-Зависимости готовы: Stage 1 Domain persistence/restore и Stage 2 Device
-service закрыты на host-уровне. Stage 1 hardware unique persistence test и
-P4 scenarios остаются отдельными gates.
+Краткий журнал этапов:
 
-Stage 3 targets из плана: `Binding.confirmed` после configure, report/desired
-semantics и поддержка стандартных ZCL команд. Не трогать canonical ABI,
-canonical lifecycle, Automation/System/Web/Display.
+- Stage 1: Domain persistence/restore; hardware gate принят.
+- Stage 2: Device service; lifecycle/removal в `ha-device`.
+- Stage 3: Zigbee adapter; host verified, hardware acceptance принят,
+  P4-сценарии отложены оператором.
+- Stage 4: Automation; parity audit complete.
+- Stage 5: Wi-Fi/System; P4 smoke, `WEATHER_CHANGED` и autoconnect приняты,
+  reconnect/backoff закрыт решением оператора.
+- Stage 6: Web/Display; 6.1–6.5 реализованы, P4 smoke и тач подтверждены.
+- Stage 7: composition root; `runtime`/`intake` удалены, `ha-app` — только
+  `main.rs`.
+- Stage 8: приёмочная матрица — `STAGE8_ACCEPTANCE.md`.
 
-Stage 2 завершён: [DEVICE_LAYER_AUDIT.md](../audits/DEVICE_LAYER_AUDIT.md),
-P0-решения в
+Ссылки: [STAGE5_SCOPE_AUDIT.md](../audits/STAGE5_SCOPE_AUDIT.md),
+[STAGE5_OWNERSHIP_DECISION.md](STAGE5_OWNERSHIP_DECISION.md),
+[AUTOMATION_LAYER_AUDIT.md](../audits/AUTOMATION_LAYER_AUDIT.md),
+[STAGE_4_IMPLEMENTATION_SPEC.md](STAGE_4_IMPLEMENTATION_SPEC.md),
+[ZIGBEE_LAYER_AUDIT.md](../audits/ZIGBEE_LAYER_AUDIT.md),
+[STAGE_3_IMPLEMENTATION_SPEC.md](STAGE_3_IMPLEMENTATION_SPEC.md),
+[DEVICE_LAYER_AUDIT.md](../audits/DEVICE_LAYER_AUDIT.md),
 [STAGE_2_ARCHITECTURE_DECISIONS.md](STAGE_2_ARCHITECTURE_DECISIONS.md).
-`ensure_entity`/`set_capabilities` — Device service adaptations; Entity
-rename остаётся app-level V2 command path; Zigbee adapter пишет только
-`PROPERTY_STATE`; removal — `prepare_remove` → `invoke_remover` →
-`remove_canonical`.
-
-Stage 1 hardware gate открыт: уникальная persistence-запись через UI/Web и
-reboot ещё не проверены. Wi-Fi/System port реализован; Display и Web остаются
-Stage 6; остальные слои не переоткрываются.
 
 Domain API parity закрыт: [DOMAIN_API_AUDIT.md](../audits/DOMAIN_API_AUDIT.md)
 фиксирует исправленные ERROR-факты, выровненный payload contract, удалённый

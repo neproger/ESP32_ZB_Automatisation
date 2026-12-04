@@ -1,6 +1,7 @@
 # Stage 3 — Hardware Validation
 
-> Статус: **Host Verified / Hardware Blocked (acceptance; P4 boot resolved)**.
+> Статус: **historical; Host Verified, P4 boot resolved; hardware acceptance
+> закрыт оператором (см. `V2_TO_RUST_PORTING_PLAN.md`, Stage 3)**.
 > Плата: ESP32-P4, COM11, MAC `80:f1:b2:d1:18:77`.
 > Дата: 2026-11-02; boot resolved 2026-11-03.
 

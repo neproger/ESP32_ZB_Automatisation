@@ -1,6 +1,6 @@
 # V3: довести разделение крейтов до V2
 
-Статус: **этапы 1–10 готовы**; 9 — короткая приёмка (24h soak/release не делали).
+Статус: **этапы 1–12 готовы**; P4 smoke пройден, 24h soak/release не делали.
 Базовая точка: V3 HEAD + safe Wi-Fi patch (no `get_ap_info`), 40 МГц,
 `STANDARD_CONFIG_VERSION=5`, web/C6 работают.
 

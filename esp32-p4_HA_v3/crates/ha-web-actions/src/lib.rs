@@ -48,7 +48,7 @@ impl Actions for WebActions {
     }
 
     fn remove(&self, entity: u32, key: Vec<u8>) -> Result<(), ha_domain::Error> {
-        ha_config::remove(&self.domain, entity, &key)
+        ha_config::remove(&self.domain, SOURCE_UI as u8, entity, &key)
     }
 
     fn rename_entity(&self, entity: u64, name: String) -> Result<(), ha_domain::Error> {

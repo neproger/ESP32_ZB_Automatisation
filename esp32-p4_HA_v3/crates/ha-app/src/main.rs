@@ -1,9 +1,8 @@
-//! First vertical HA V3 slice on hardware.
+//! HA V3 composition root.
 //!
-//! Composition root: starts Domain, Zigbee service, Wi-Fi, System, Web,
-//! Display and Automation. Zigbee frames/commands stay inside
-//! `zigbee_service`; business state reaches Domain as canonical facts.
-//! No async runtime: every service owns its task and inbox.
+//! Only bootstrap: Domain + schema, restore, then start Zigbee, Wi-Fi, Web,
+//! Display, System, Automation and the dispatcher. Every service owns its task
+//! and inbox; `main` never drains subscribers or runs business logic.
 //!
 //! PROPERTY_STATE is RAM-only. Persistent device/config records are written to
 //! MicroDB (`domain` partition) and restored at boot; state is not. The device

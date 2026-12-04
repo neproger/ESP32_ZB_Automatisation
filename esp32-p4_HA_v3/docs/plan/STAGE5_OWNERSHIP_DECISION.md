@@ -1,6 +1,7 @@
 # Stage 5 — Ownership Decision: Wi-Fi + System
 
-> Статус: **approved; implementation/build/initial smoke passed; WEATHER_CHANGED и autoconnect passed; reconnect/backoff pending**.
+> Статус: **approved; implementation/build/smoke passed; WEATHER_CHANGED,
+> autoconnect и reconnect/backoff приняты оператором**.
 > Scope: [STAGE5_SCOPE_AUDIT.md](../audits/STAGE5_SCOPE_AUDIT.md).
 
 ## 1. Decision

@@ -12,3 +12,5 @@ tools/zhc-compiler/out/
 /.clangd
 
 /crates/ha-app/components_*.lock
+/crates/ha-web-actions/target/
+/crates/ha-web-actions/Cargo.lock

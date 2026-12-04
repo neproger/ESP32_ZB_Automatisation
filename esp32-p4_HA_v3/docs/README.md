@@ -4,6 +4,10 @@
 Home Assistant V2 на Rust**, сохраняя поведение и подключая слои к уже
 существующему Domain.
 
+> Статус: **Stages 1–8 завершены**. Единственный активный план —
+> [plan/V2_TO_RUST_PORTING_PLAN.md](plan/V2_TO_RUST_PORTING_PLAN.md); итоговая
+> приёмка — [audits/STAGE8_ACCEPTANCE.md](audits/STAGE8_ACCEPTANCE.md).
+
 ## Нормативные документы
 
 - [plan/V2_TO_RUST_PORTING_PRINCIPLES.md](plan/V2_TO_RUST_PORTING_PRINCIPLES.md)
@@ -11,7 +15,7 @@ Home Assistant V2 на Rust**, сохраняя поведение и подкл
 - [plan/V2_TO_RUST_PORTING_PLAN.md](plan/V2_TO_RUST_PORTING_PLAN.md)
   — единственный активный план и порядок этапов.
 - [plan/STAGE_4_IMPLEMENTATION_SPEC.md](plan/STAGE_4_IMPLEMENTATION_SPEC.md)
-  — текущий Stage 4 Automation spec; реализация ещё не начата.
+  — историческая Stage 4 Automation spec; реализована и принята.
 - [plan/V3_SERVICE_SPLIT_PLAN.md](plan/V3_SERVICE_SPLIT_PLAN.md)
   — поэтапное разделение крейтов V3: владение задачами, команды, bootstrap.
 - [architecture/V3_LAYERS.md](architecture/V3_LAYERS.md) — контракт слоёв,
@@ -60,12 +64,14 @@ Zigbee-слоя».
   Automation: ABI, task/inbox, command metadata.
 - [audits/STAGE4_PARITY_AUDIT.md](audits/STAGE4_PARITY_AUDIT.md) — итоговая
   V2 parity проверка Stage 4 и P4 smoke.
+- [audits/STAGE8_ACCEPTANCE.md](audits/STAGE8_ACCEPTANCE.md) — итоговая
+  матрица приёмки V2-сценариев (Stage 8).
 - [audits/STAGE5_SCOPE_AUDIT.md](audits/STAGE5_SCOPE_AUDIT.md) — Stage 5
-  Wi-Fi + System: границы, зависимости и открытые gaps.
+  Wi-Fi + System: границы, зависимости и итоговый scope.
 - [plan/STAGE5_OWNERSHIP_DECISION.md](plan/STAGE5_OWNERSHIP_DECISION.md) — Stage 5
   ownership decision: `ha-wifi`, `ha-system`, `ha-app` composition root.
 - [audits/STAGE3_HARDWARE_VALIDATION.md](audits/STAGE3_HARDWARE_VALIDATION.md) — P4
-  boot resolved; Stage 3 hardware acceptance pending.
+  boot resolved; hardware acceptance принят оператором.
 - [archive/DOMAIN_V2_MAPPING.md](archive/DOMAIN_V2_MAPPING.md) — исторический
   журнал переноса Domain ↔ z2m-rs.
 

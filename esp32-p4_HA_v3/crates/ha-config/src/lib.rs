@@ -6,7 +6,7 @@ use ha_domain::canonical::{
     LocationRecord, SettingsRecord, COMMAND_SETTINGS, ENTITY_AUTOMATION, ENTITY_GROUP,
     ENTITY_GROUP_AUTOMATION, ENTITY_GROUP_ITEM, ENTITY_LOCATION, ENTITY_SETTINGS,
     GROUP_ITEM_KEY_LEN, LOCATION_RECORD_LEN, SETTINGS_ID, SETTINGS_RECORD_LEN, SOURCE_SYSTEM,
-    SOURCE_UI, SOURCE_ZIGBEE, SYSTEM_DEVICE_UID,
+    SOURCE_UI, SYSTEM_DEVICE_UID,
 };
 use ha_domain::{DomainHandle, DomainTransaction, FactMeta, Value};
 
@@ -61,9 +61,9 @@ fn apply_settings(domain: &DomainHandle, brightness: u8) -> Result<(), ha_domain
     })
 }
 
-fn meta() -> FactMeta {
+fn meta(origin: u8) -> FactMeta {
     FactMeta {
-        source: SOURCE_ZIGBEE as u8,
+        source: origin,
         value: Value::NONE,
     }
 }
@@ -109,13 +109,7 @@ pub fn seed_defaults(domain: &DomainHandle) {
         .is_err()
     {
         let record = SettingsRecord::default().encode();
-        match put_record(
-            domain,
-            SOURCE_SYSTEM as u8,
-            ENTITY_SETTINGS,
-            &key,
-            &record,
-        ) {
+        match put_record(domain, SOURCE_SYSTEM as u8, ENTITY_SETTINGS, &key, &record) {
             Ok(_) => log::info!("domain: settings seeded"),
             Err(error) => log::warn!("domain: settings seed failed: {error:?}"),
         }
@@ -124,11 +118,12 @@ pub fn seed_defaults(domain: &DomainHandle) {
 
 pub fn remove_record(
     domain: &DomainHandle,
+    origin: u8,
     entity: u32,
     key: &[u8],
 ) -> Result<bool, ha_domain::Error> {
     domain.transaction::<bool, ha_domain::Error>(|transaction| {
-        match transaction.entity_remove(entity, key, meta()) {
+        match transaction.entity_remove(entity, key, meta(origin)) {
             Ok(()) => Ok(true),
             Err(ha_domain::Error::NotFound) => Ok(false),
             Err(error) => Err(error),
@@ -138,6 +133,7 @@ pub fn remove_record(
 
 pub fn remove(
     domain: &DomainHandle,
+    origin: u8,
     entity: u32,
     key: &[u8],
 ) -> Result<(), ha_domain::Error> {
@@ -148,21 +144,24 @@ pub fn remove(
             .ok_or(ha_domain::Error::InvalidSize)
     };
     match entity {
-        ENTITY_GROUP => id().and_then(|id| remove_group(domain, id)).map(|_| ()),
-        ENTITY_AUTOMATION => id()
-            .and_then(|id| remove_automation(domain, id))
+        ENTITY_GROUP => id()
+            .and_then(|id| remove_group(domain, origin, id))
             .map(|_| ()),
-        _ => remove_record(domain, entity, key).map(|_| ()),
+        ENTITY_AUTOMATION => id()
+            .and_then(|id| remove_automation(domain, origin, id))
+            .map(|_| ()),
+        _ => remove_record(domain, origin, entity, key).map(|_| ()),
     }
 }
 
 fn remove_record_cascade(
     transaction: &mut DomainTransaction<'_>,
+    origin: u8,
     entity: u32,
     key: &[u8],
     removed: &mut Vec<(u32, Vec<u8>)>,
 ) -> Result<(), ha_domain::Error> {
-    match transaction.entity_remove(entity, key, meta()) {
+    match transaction.entity_remove(entity, key, meta(origin)) {
         Ok(()) => {
             removed.push((entity, key.to_vec()));
             Ok(())
@@ -174,6 +173,7 @@ fn remove_record_cascade(
 
 fn remove_group_plan(
     domain: &DomainHandle,
+    origin: u8,
     group: u64,
 ) -> Result<Vec<(u32, Vec<u8>)>, ha_domain::Error> {
     domain.transaction::<Vec<(u32, Vec<u8>)>, ha_domain::Error>(|transaction| {
@@ -199,22 +199,39 @@ fn remove_group_plan(
 
         let mut removed = Vec::new();
         for key in item_keys {
-            remove_record_cascade(transaction, ENTITY_GROUP_ITEM, &key, &mut removed)?;
+            remove_record_cascade(transaction, origin, ENTITY_GROUP_ITEM, &key, &mut removed)?;
         }
         for key in automation_keys {
-            remove_record_cascade(transaction, ENTITY_GROUP_AUTOMATION, &key, &mut removed)?;
+            remove_record_cascade(
+                transaction,
+                origin,
+                ENTITY_GROUP_AUTOMATION,
+                &key,
+                &mut removed,
+            )?;
         }
-        remove_record_cascade(transaction, ENTITY_GROUP, &group_bytes, &mut removed)?;
+        remove_record_cascade(
+            transaction,
+            origin,
+            ENTITY_GROUP,
+            &group_bytes,
+            &mut removed,
+        )?;
         Ok(removed)
     })
 }
 
-pub fn remove_group(domain: &DomainHandle, group: u64) -> Result<usize, ha_domain::Error> {
-    Ok(remove_group_plan(domain, group)?.len())
+pub fn remove_group(
+    domain: &DomainHandle,
+    origin: u8,
+    group: u64,
+) -> Result<usize, ha_domain::Error> {
+    Ok(remove_group_plan(domain, origin, group)?.len())
 }
 
 fn remove_automation_plan(
     domain: &DomainHandle,
+    origin: u8,
     automation: u64,
 ) -> Result<Vec<(u32, Vec<u8>)>, ha_domain::Error> {
     domain.transaction::<Vec<(u32, Vec<u8>)>, ha_domain::Error>(|transaction| {
@@ -230,18 +247,31 @@ fn remove_automation_plan(
 
         let mut removed = Vec::new();
         for key in link_keys {
-            remove_record_cascade(transaction, ENTITY_GROUP_AUTOMATION, &key, &mut removed)?;
+            remove_record_cascade(
+                transaction,
+                origin,
+                ENTITY_GROUP_AUTOMATION,
+                &key,
+                &mut removed,
+            )?;
         }
-        remove_record_cascade(transaction, ENTITY_AUTOMATION, &id_bytes, &mut removed)?;
+        remove_record_cascade(
+            transaction,
+            origin,
+            ENTITY_AUTOMATION,
+            &id_bytes,
+            &mut removed,
+        )?;
         Ok(removed)
     })
 }
 
 pub fn remove_automation(
     domain: &DomainHandle,
+    origin: u8,
     automation: u64,
 ) -> Result<usize, ha_domain::Error> {
-    Ok(remove_automation_plan(domain, automation)?.len())
+    Ok(remove_automation_plan(domain, origin, automation)?.len())
 }
 
 #[cfg(test)]
@@ -286,7 +316,7 @@ mod tests {
 
     fn put(domain: &DomainHandle, entity: u32, key: &[u8], len: usize) {
         domain
-            .entity_put(entity, key, &vec![0u8; len], meta())
+            .entity_put(entity, key, &vec![0u8; len], meta(SOURCE_UI as u8))
             .unwrap();
     }
 
@@ -316,7 +346,7 @@ mod tests {
             GROUP_ITEM_RECORD_LEN,
         );
 
-        let removed = remove_group_plan(&domain, group).unwrap();
+        let removed = remove_group_plan(&domain, SOURCE_UI as u8, group).unwrap();
 
         assert_eq!(removed.len(), 3);
         assert_eq!(
@@ -355,7 +385,7 @@ mod tests {
             AUTOMATION_RECORD_LEN,
         );
 
-        let removed = remove_automation_plan(&domain, automation).unwrap();
+        let removed = remove_automation_plan(&domain, SOURCE_UI as u8, automation).unwrap();
 
         assert_eq!(removed.len(), 2);
         assert_eq!(
@@ -369,14 +399,14 @@ mod tests {
     #[test]
     fn missing_records_are_not_included() {
         let domain = domain();
-        let removed = remove_group_plan(&domain, 0x6666_u64).unwrap();
+        let removed = remove_group_plan(&domain, SOURCE_UI as u8, 0x6666_u64).unwrap();
         assert!(removed.is_empty());
     }
 
     #[test]
     fn failed_transaction_returns_no_cleanup_plan() {
         let domain = DomainHandle::new(Domain::new(8, 2, 8).unwrap());
-        assert!(remove_group_plan(&domain, 1).is_err());
+        assert!(remove_group_plan(&domain, SOURCE_UI as u8, 1).is_err());
     }
     fn settings_domain() -> DomainHandle {
         let mut domain = Domain::new(64, 8, 64).unwrap();
@@ -395,7 +425,9 @@ mod tests {
 
     fn brightness(domain: &DomainHandle) -> Option<u8> {
         let mut bytes = [0u8; SETTINGS_RECORD_LEN];
-        domain.entity_get(ENTITY_SETTINGS, &[SETTINGS_ID], &mut bytes).ok()?;
+        domain
+            .entity_get(ENTITY_SETTINGS, &[SETTINGS_ID], &mut bytes)
+            .ok()?;
         SettingsRecord::decode(&bytes).map(|record| record.brightness_pct)
     }
 

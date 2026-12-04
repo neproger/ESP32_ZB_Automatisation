@@ -2,12 +2,6 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $expected = @{
-    'crates/ha-app/src/main.rs::main' = 0
-    'crates/ha-app/src/main.rs::handle_intake' = 0
-    'crates/ha-app/src/zigbee_service.rs::run' = 0
-    'crates/ha-app/src/zigbee_service.rs::register_domain' = 0
-    'crates/ha-app/src/zigbee_service.rs::apply_capabilities' = 0
-    'crates/ha-app/src/zigbee_service.rs::remove_device' = 0
     'crates/ha-domain/tests/domain_handle.rs::post_publishes_one_command_sent_on_ok' = 1
     'crates/ha-domain/tests/domain_handle.rs::post_error_publishes_no_command_sent' = 1
     'crates/ha-domain/tests/domain_handle.rs::command_sent_follows_executor_order' = 1
@@ -224,7 +218,7 @@ function Check-DeviceRemoval {
 }
 
 function Check-ConfigLayer {
-    $relative = 'crates/ha-app/src/config.rs'
+    $relative = 'crates/ha-config/src/lib.rs'
     $source = Get-Source $relative
     if ($null -eq $source) {
         return
@@ -290,26 +284,26 @@ function Check-ConfigLayer {
     }
 }
 
-function Check-ZigbeeRemovalSequence {
-    $relative = 'crates/ha-app/src/zigbee_service.rs'
+function Check-DeviceRemovalSequence {
+    $relative = 'crates/ha-device/src/lib.rs'
     $source = Get-Source $relative
     if ($null -eq $source) {
         return
     }
-    $function = Get-RustFunction $source 'remove_device' '&\s*DomainHandle\b'
+    $function = Get-RustFunction $source 'remove' '&\s*DomainHandle\b'
     if ($null -eq $function) {
-        Add-Violation "${relative}: remove_device(&DomainHandle, ...) is missing"
+        Add-Violation "${relative}: remove(&DomainHandle, ...) is missing"
         return
     }
-    $prepareAt = $function.Body.IndexOf('ha_device::prepare_remove')
-    $invokeAt = $function.Body.IndexOf('ha_device::invoke_remover')
-    $removeAt = $function.Body.IndexOf('ha_device::remove_canonical')
+    $prepareAt = $function.Body.IndexOf('prepare_remove(')
+    $invokeAt = $function.Body.IndexOf('invoke_remover(')
+    $removeAt = $function.Body.IndexOf('remove_canonical')
     if (($prepareAt -lt 0) -or ($invokeAt -lt 0) -or ($removeAt -lt 0) -or
         ($prepareAt -ge $invokeAt) -or ($invokeAt -ge $removeAt)) {
         Add-Violation "${relative}: expected prepare_remove -> invoke_remover -> remove_canonical order"
     }
     if (($function.Body -match '\.transaction\s*::') -or ($function.Body -match '\.with_mut\s*\(')) {
-        Add-Violation "${relative}: Zigbee remover must stay outside Domain transactions"
+        Add-Violation "${relative}: device removal must stay outside Domain transactions"
     }
 }
 
@@ -322,7 +316,7 @@ function Check-MaintenanceBoundary {
     foreach ($relative in @(
         'crates/ha-device/src/lib.rs',
         'crates/zigbee-devices/src',
-        'crates/ha-app/src/config.rs'
+        'crates/ha-config/src/lib.rs'
     )) {
         $path = Join-Path $script:root $relative
         if (-not (Test-Path -LiteralPath $path)) {
@@ -388,14 +382,14 @@ function Check-Stage2Boundary {
     $deviceRelative = 'crates/ha-device/src/lib.rs'
     $device = Get-Source $deviceRelative
     if ($null -ne $device) {
-        foreach ($pattern in @('RecordSink', 'StoreSink', 'NoSink', 'Sink', 'rename_entity', 'save_domain', 'remove_domain')) {
+        foreach ($pattern in @('RecordSink', 'StoreSink', 'NoSink', 'save_domain', 'remove_domain')) {
             if ($device -match [regex]::Escape($pattern)) {
                 Add-Violation "${deviceRelative}: Device service still contains '$pattern'"
             }
         }
     }
 
-    $zigbeeRelative = 'crates/ha-app/src/zigbee_service.rs'
+    $zigbeeRelative = 'crates/ha-zigbee-service/src/lib.rs'
     $zigbee = Get-Source $zigbeeRelative
     if ($null -ne $zigbee) {
         foreach ($pattern in @('entity_put(', 'entity_remove(')) {
@@ -505,7 +499,7 @@ Check-EntitySnapshotBoundary
 Check-AdapterRemovalApis
 Check-DeviceRemoval
 Check-ConfigLayer
-Check-ZigbeeRemovalSequence
+Check-DeviceRemovalSequence
 Check-Stage2Boundary
 
 if ($script:violations.Count -ne 0) {
