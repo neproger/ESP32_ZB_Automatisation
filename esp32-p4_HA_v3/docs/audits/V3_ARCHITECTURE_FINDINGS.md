@@ -1,6 +1,6 @@
 # V3 — реестр архитектурных проблем
 
-> Статус: **15 open, F1/F9/F14 fixed (2026-12-05)**.
+> Статус: **14 open, F1/F9/F14/F18 fixed (2026-12-05)**.
 > Аудит 2026-12-04; реестр обновляется по мере закрытия пунктов.
 > Это перечень проблем, а не план рефакторинга.
 > План исправлений и порядок шагов:
@@ -11,7 +11,7 @@
 ## 1. Сводка
 
 Всего 18 пунктов: **2 Must fix, 12 Should fix, 4 Nice to have**.
-Сейчас: **3 fixed, 15 open**.
+Сейчас: **4 fixed, 14 open**.
 
 | ID | Приоритет | Тип | Модуль | Кратко | Работа | Статус |
 |---|---|---|---|---|---|---|
@@ -32,7 +32,7 @@
 | F15 | Nice to have | modularity | `ha-device` | Один файл на lifecycle и removal | F1 | open |
 | F16 | Nice to have | build/lean | `z2m-rs` | Монолит generated-кода | F2 | open |
 | F17 | Nice to have | perf | `ha-web-service` | Аллокации на каждый факт в Web | E3 | open |
-| F18 | Nice to have | robustness | `ha-web-service` | Нет проверки версии Web-кадра | E4 | open |
+| F18 | Nice to have | robustness | `ha-web-service` | Нет проверки версии Web-кадра | E4 | fixed |
 
 ## 2. Must fix
 
@@ -247,7 +247,8 @@
 
 ### F18. Нет проверки версии Web-кадра
 
-- **Где:** `crates/ha-web-service/src/lib.rs:461-475`.
+- **Статус:** fixed; `ws_handler` отвергает `buf[0] != ha_web::VER`.
+- **Где:** `crates/ha-web-service/src/lib.rs`.
 - **Что не так:** проверяется команда, но не `buf[0] == VER`.
 - **Сценарий:** кадр чужой версии принимается как текущий; диагностика
   старых клиентов хуже.

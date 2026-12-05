@@ -808,7 +808,7 @@ dependencies = [
 name = "ha-web"
 version = "0.1.0"
 dependencies = [
- "ha-domain",
+ "ha-model",
 ]
 
 [[package]]

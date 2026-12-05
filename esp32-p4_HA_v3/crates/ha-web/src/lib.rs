@@ -23,20 +23,20 @@ pub mod control {
 
 /// Entity frame types; values are the V2 canonical ABI and must not change.
 pub mod entity {
-    pub const AUTOMATION: u8 = 4;
-    pub const LOCATION: u8 = 6;
-    pub const GROUP: u8 = 7;
-    pub const GROUP_ITEM: u8 = 8;
-    pub const WEATHER: u8 = 9;
-    pub const WIFI_SCAN: u8 = 10;
-    pub const WIFI_KNOWN: u8 = 11;
-    pub const WIFI_STATUS: u8 = 12;
-    pub const SETTINGS: u8 = 13;
-    pub const ENTITY: u8 = 14;
-    pub const PROPERTY_STATE: u8 = 15;
-    pub const CAPABILITIES: u8 = 16;
-    pub const LOGICAL_DEVICE: u8 = 17;
-    pub const GROUP_AUTOMATION: u8 = 18;
+    pub const AUTOMATION: u8 = ha_model::canonical::ENTITY_AUTOMATION as u8;
+    pub const LOCATION: u8 = ha_model::canonical::ENTITY_LOCATION as u8;
+    pub const GROUP: u8 = ha_model::canonical::ENTITY_GROUP as u8;
+    pub const GROUP_ITEM: u8 = ha_model::canonical::ENTITY_GROUP_ITEM as u8;
+    pub const WEATHER: u8 = ha_model::canonical::ENTITY_WEATHER as u8;
+    pub const WIFI_SCAN: u8 = ha_model::canonical::ENTITY_WIFI_SCAN as u8;
+    pub const WIFI_KNOWN: u8 = ha_model::canonical::ENTITY_WIFI_KNOWN as u8;
+    pub const WIFI_STATUS: u8 = ha_model::canonical::ENTITY_WIFI_STATUS as u8;
+    pub const SETTINGS: u8 = ha_model::canonical::ENTITY_SETTINGS as u8;
+    pub const ENTITY: u8 = ha_model::canonical::ENTITY_ENTITY as u8;
+    pub const PROPERTY_STATE: u8 = ha_model::canonical::ENTITY_PROPERTY_STATE as u8;
+    pub const CAPABILITIES: u8 = ha_model::canonical::ENTITY_CAPABILITIES as u8;
+    pub const LOGICAL_DEVICE: u8 = ha_model::canonical::ENTITY_LOGICAL_DEVICE as u8;
+    pub const GROUP_AUTOMATION: u8 = ha_model::canonical::ENTITY_GROUP_AUTOMATION as u8;
 }
 
 /// V2 `web/src/web_projection.c` SCHEMA: only these types are exposed to Web.
@@ -53,73 +53,73 @@ pub const SCHEMA: &[SchemaEntry] = &[
     SchemaEntry {
         entity: entity::AUTOMATION,
         key_size: 8,
-        record_size: ha_domain::canonical::AUTOMATION_RECORD_LEN,
+        record_size: ha_model::canonical::AUTOMATION_RECORD_LEN,
         model: true,
     },
     SchemaEntry {
         entity: entity::LOCATION,
-        key_size: ha_domain::canonical::LOCATION_KEY_LEN,
-        record_size: ha_domain::canonical::LOCATION_RECORD_LEN,
+        key_size: ha_model::canonical::LOCATION_KEY_LEN,
+        record_size: ha_model::canonical::LOCATION_RECORD_LEN,
         model: true,
     },
     SchemaEntry {
         entity: entity::GROUP,
-        key_size: ha_domain::canonical::GROUP_KEY_LEN,
-        record_size: ha_domain::canonical::GROUP_RECORD_LEN,
+        key_size: ha_model::canonical::GROUP_KEY_LEN,
+        record_size: ha_model::canonical::GROUP_RECORD_LEN,
         model: true,
     },
     SchemaEntry {
         entity: entity::GROUP_ITEM,
-        key_size: ha_domain::canonical::GROUP_ITEM_KEY_LEN,
-        record_size: ha_domain::canonical::GROUP_ITEM_RECORD_LEN,
+        key_size: ha_model::canonical::GROUP_ITEM_KEY_LEN,
+        record_size: ha_model::canonical::GROUP_ITEM_RECORD_LEN,
         model: true,
     },
     SchemaEntry {
         entity: entity::WEATHER,
         key_size: 8,
-        record_size: ha_domain::canonical::WEATHER_RECORD_LEN,
+        record_size: ha_model::canonical::WEATHER_RECORD_LEN,
         model: false,
     },
     SchemaEntry {
         entity: entity::WIFI_STATUS,
         key_size: 8,
-        record_size: ha_domain::canonical::WIFI_STATUS_RECORD_LEN,
+        record_size: ha_model::canonical::WIFI_STATUS_RECORD_LEN,
         model: false,
     },
     SchemaEntry {
         entity: entity::SETTINGS,
-        key_size: ha_domain::canonical::SETTINGS_KEY_LEN,
-        record_size: ha_domain::canonical::SETTINGS_RECORD_LEN,
+        key_size: ha_model::canonical::SETTINGS_KEY_LEN,
+        record_size: ha_model::canonical::SETTINGS_RECORD_LEN,
         model: true,
     },
     SchemaEntry {
         entity: entity::ENTITY,
         key_size: 8,
-        record_size: ha_domain::canonical::ENTITY_RECORD_LEN,
+        record_size: ha_model::canonical::ENTITY_RECORD_LEN,
         model: true,
     },
     SchemaEntry {
         entity: entity::PROPERTY_STATE,
-        key_size: ha_domain::canonical::STATE_KEY_LEN,
-        record_size: ha_domain::canonical::STATE_RECORD_LEN,
+        key_size: ha_model::canonical::STATE_KEY_LEN,
+        record_size: ha_model::canonical::STATE_RECORD_LEN,
         model: false,
     },
     SchemaEntry {
         entity: entity::CAPABILITIES,
         key_size: 8,
-        record_size: ha_domain::canonical::CAPABILITIES_LEN,
+        record_size: ha_model::canonical::CAPABILITIES_LEN,
         model: true,
     },
     SchemaEntry {
         entity: entity::LOGICAL_DEVICE,
         key_size: 8,
-        record_size: ha_domain::canonical::DEVICE_RECORD_LEN,
+        record_size: ha_model::canonical::DEVICE_RECORD_LEN,
         model: true,
     },
     SchemaEntry {
         entity: entity::GROUP_AUTOMATION,
-        key_size: ha_domain::canonical::GROUP_AUTOMATION_KEY_LEN,
-        record_size: ha_domain::canonical::GROUP_ITEM_RECORD_LEN,
+        key_size: ha_model::canonical::GROUP_AUTOMATION_KEY_LEN,
+        record_size: ha_model::canonical::GROUP_ITEM_RECORD_LEN,
         model: true,
     },
 ];
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn web_schema_matches_v2_sizes_and_exclusions() {
-        use ha_domain::canonical::*;
+        use ha_model::canonical::*;
         assert_eq!(SCHEMA.len(), 12);
         assert_eq!(SCHEMA.iter().filter(|entry| entry.model).count(), 9);
         assert_eq!(SCHEMA.iter().filter(|entry| !entry.model).count(), 3);

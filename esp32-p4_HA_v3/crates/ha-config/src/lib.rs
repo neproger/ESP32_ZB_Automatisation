@@ -64,6 +64,9 @@ pub fn start(domain: DomainHandle) -> Result<(), String> {
             else {
                 return Err(ha_domain::Error::InvalidSize);
             };
+            if entity == ConfigEntity::Location {
+                return Err(ha_domain::Error::InvalidArg);
+            }
             remove_tx
                 .try_send(ConfigRequest::Remove {
                     entity,
@@ -100,10 +103,6 @@ fn run(domain: DomainHandle, receiver: Receiver<ConfigRequest>) {
                 }
             }
             ConfigRequest::Remove { entity, key, source } => {
-                if entity == ConfigEntity::Location {
-                    log::warn!("config: location removal is not allowed");
-                    continue;
-                }
                 if let Err(error) = remove(&domain, source, entity.id(), &key) {
                     log::warn!("config: remove failed: {error:?}");
                 }
