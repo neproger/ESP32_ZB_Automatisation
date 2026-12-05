@@ -156,6 +156,7 @@
   `AUTOMATION_ENABLE=9`, `ENTITY_PUT/REMOVE=10/11`,
   `DEVICE_RENAME/REMOVE=12/13`; Web/Display/MQTT постят одни ID; удалить
   `ha-web-actions` и `ha_web::Actions`. Шаг A1.
+  Детали и карта дублей — [V3_COMMAND_PROTOCOL.md](../plan/V3_COMMAND_PROTOCOL.md).
 
 ### F10. `/model.bin` пересобирается на каждый запрос
 

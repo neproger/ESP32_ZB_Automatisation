@@ -6,6 +6,7 @@
 > Команды, события и подписки — общие для Web, Display, Automation и будущего
 > MQTT; различается только транспорт.
 > Полный перечень проблем: [V3_ARCHITECTURE_FINDINGS.md](../audits/V3_ARCHITECTURE_FINDINGS.md).
+> Детальный аудит команд и событий: [V3_COMMAND_PROTOCOL.md](V3_COMMAND_PROTOCOL.md).
 > Базовый план портирования Stages 1–8 закрыт:
 > [V2_TO_RUST_PORTING_PLAN.md](../archive/plan/V2_TO_RUST_PORTING_PLAN.md).
 

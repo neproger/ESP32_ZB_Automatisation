@@ -13,6 +13,8 @@
   — главный принцип: V2 является эталоном, Rust — реализацией.
 - [plan/V3_UNIFIED_PROTOCOL_CLEANUP.md](plan/V3_UNIFIED_PROTOCOL_CLEANUP.md)
   — текущий план: единый язык системы, удаление web-адаптера, порядок фиксов.
+- [plan/V3_COMMAND_PROTOCOL.md](plan/V3_COMMAND_PROTOCOL.md) — аудит команд
+  и событий, карта дублей и целевой единый протокол.
 - [audits/V3_ARCHITECTURE_FINDINGS.md](audits/V3_ARCHITECTURE_FINDINGS.md) —
   реестр проблем пост-миграционного аудита (`F1–F18`, открыты).
 - [architecture/V3_LAYERS.md](architecture/V3_LAYERS.md) — контракт слоёв,
