@@ -194,6 +194,9 @@ dispatcher только разбирает canonical args и вызывает с
 
 #### A3. Boolean в Web-командах
 
+> Статус: **done** (2026-12-05). `VALUE_KIND.BOOL` добавлен в
+> `parse_property_command`; тест на true/false есть.
+
 **Проблема.** `ha-web::parse_property_command` не принимает
 `VALUE_KIND.BOOL`, хотя `CanonicalCommand::decode` его поддерживает.
 

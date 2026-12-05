@@ -181,6 +181,7 @@ pub fn parse_property_command(payload: &[u8]) -> Option<PropertyCommand> {
             let scalar = u32::from_le_bytes(payload[20..24].try_into().ok()?);
             let bytes: [u8; 4] = payload[24..28].try_into().ok()?;
             let value = match scalar {
+                1 => Value::bool(u32::from_le_bytes(bytes) != 0),
                 2 => Value::i32(i32::from_le_bytes(bytes)),
                 3 => Value::u32(u32::from_le_bytes(bytes)),
                 4 => Value::f32(f32::from_le_bytes(bytes)),
@@ -441,6 +442,19 @@ mod tests {
         assert_eq!(
             parse_property_command(&color).unwrap().value,
             CommandValue::Xy { x: 0.25, y: 0.5 }
+        );
+
+        let mut boolean = command_bytes(entity, 1, 4, 1);
+        boolean[20..24].copy_from_slice(&1u32.to_le_bytes());
+        boolean[24..28].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(
+            parse_property_command(&boolean).unwrap().value,
+            CommandValue::Scalar(Value::bool(true))
+        );
+        boolean[24..28].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            parse_property_command(&boolean).unwrap().value,
+            CommandValue::Scalar(Value::bool(false))
         );
 
         assert!(parse_property_command(&command_bytes(entity, 1, 1, 9)).is_none());

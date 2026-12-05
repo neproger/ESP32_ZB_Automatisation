@@ -1,6 +1,7 @@
 # V3 — реестр архитектурных проблем
 
-> Статус: **open; аудит 2026-12-04, код не менялся**.
+> Статус: **17 open, F1 fixed (2026-12-05)**.
+> Аудит 2026-12-04; реестр обновляется по мере закрытия пунктов.
 > Это перечень проблем, а не план рефакторинга.
 > План исправлений и порядок шагов:
 > [V3_UNIFIED_PROTOCOL_CLEANUP.md](../plan/V3_UNIFIED_PROTOCOL_CLEANUP.md).
@@ -10,32 +11,34 @@
 ## 1. Сводка
 
 Всего 18 пунктов: **2 Must fix, 12 Should fix, 4 Nice to have**.
+Сейчас: **1 fixed, 17 open**.
 
-| ID | Приоритет | Тип | Модуль | Кратко | Работа |
-|---|---|---|---|---|---|
-| F1 | Must fix | parity | `ha-web` | Web теряет boolean-команды | A3 |
-| F2 | Must fix | parity | `ha-app`/`ha-automation` | Automation может сработать на boot-фактах | C1 |
-| F3 | Should fix | architecture | `ha-app`/`ha-zigbee-service`/`native_net` | Domain storage принадлежит Zigbee | B1 |
-| F4 | Should fix | architecture/perf | `ha-domain` | Dispatcher держит Domain-lock во время рассылки | B2 |
-| F5 | Should fix | reliability | `ha-app` | Ошибки старта сервисов игнорируются | C2 |
-| F6 | Should fix | ABI/modularity | `ha-device`/`ha-model` | Device вручную разбирает canonical records | D1 |
-| F7 | Should fix | correctness | `ha-display` | Подписка идёт после initial read | C3 |
-| F8 | Should fix | ABI/test | `ha-web`/`web-ui` | Схема продублирована в Rust и JS | A2 |
-| F9 | Should fix | architecture/test | `ha-web-actions` | Лишний consumer-адаптер вне workspace | A1 |
-| F10 | Should fix | perf/doc | `ha-web-service` | `/model.bin` пересобирается на каждый запрос | E1 |
-| F11 | Should fix | memory/parity | `ha-domain` | Payload ring аллоцирует каждый payload | B3 |
-| F12 | Should fix | correctness | `ha-web-service` | Snapshot молча пропускает таблицу | E2 |
-| F13 | Should fix | test/guard | `ha-schema`/`ha-domain` | Нет проверки capacity vs лимит snapshot | D2 |
-| F14 | Should fix | contract/docs | `ha-domain` | Документ и Cargo расходятся по `ha-model` | B4 |
-| F15 | Nice to have | modularity | `ha-device` | Один файл на lifecycle и removal | F1 |
-| F16 | Nice to have | build/lean | `z2m-rs` | Монолит generated-кода | F2 |
-| F17 | Nice to have | perf | `ha-web-service` | Аллокации на каждый факт в Web | E3 |
-| F18 | Nice to have | robustness | `ha-web-service` | Нет проверки версии Web-кадра | E4 |
+| ID | Приоритет | Тип | Модуль | Кратко | Работа | Статус |
+|---|---|---|---|---|---|---|
+| F1 | Must fix | parity | `ha-web` | Web теряет boolean-команды | A3 | fixed |
+| F2 | Must fix | parity | `ha-app`/`ha-automation` | Automation может сработать на boot-фактах | C1 | open |
+| F3 | Should fix | architecture | `ha-app`/`ha-zigbee-service`/`native_net` | Domain storage принадлежит Zigbee | B1 | open |
+| F4 | Should fix | architecture/perf | `ha-domain` | Dispatcher держит Domain-lock во время рассылки | B2 | open |
+| F5 | Should fix | reliability | `ha-app` | Ошибки старта сервисов игнорируются | C2 | open |
+| F6 | Should fix | ABI/modularity | `ha-device`/`ha-model` | Device вручную разбирает canonical records | D1 | open |
+| F7 | Should fix | correctness | `ha-display` | Подписка идёт после initial read | C3 | open |
+| F8 | Should fix | ABI/test | `ha-web`/`web-ui` | Схема продублирована в Rust и JS | A2 | open |
+| F9 | Should fix | architecture/test | `ha-web-actions` | Лишний consumer-адаптер вне workspace | A1 | open |
+| F10 | Should fix | perf/doc | `ha-web-service` | `/model.bin` пересобирается на каждый запрос | E1 | open |
+| F11 | Should fix | memory/parity | `ha-domain` | Payload ring аллоцирует каждый payload | B3 | open |
+| F12 | Should fix | correctness | `ha-web-service` | Snapshot молча пропускает таблицу | E2 | open |
+| F13 | Should fix | test/guard | `ha-schema`/`ha-domain` | Нет проверки capacity vs лимит snapshot | D2 | open |
+| F14 | Should fix | contract/docs | `ha-domain` | Документ и Cargo расходятся по `ha-model` | B4 | open |
+| F15 | Nice to have | modularity | `ha-device` | Один файл на lifecycle и removal | F1 | open |
+| F16 | Nice to have | build/lean | `z2m-rs` | Монолит generated-кода | F2 | open |
+| F17 | Nice to have | perf | `ha-web-service` | Аллокации на каждый факт в Web | E3 | open |
+| F18 | Nice to have | robustness | `ha-web-service` | Нет проверки версии Web-кадра | E4 | open |
 
 ## 2. Must fix
 
 ### F1. Web теряет boolean-команды
 
+- **Статус:** fixed; bool добавлен в `parse_property_command`, тест есть.
 - **Где:** `crates/ha-web/src/lib.rs:181-189`.
 - **Что не так:** `parse_property_command` принимает `i32/u32/f32/enum`, но не
   `VALUE_KIND.BOOL`; `CanonicalCommand::decode` в
