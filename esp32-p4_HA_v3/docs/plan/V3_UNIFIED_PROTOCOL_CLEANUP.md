@@ -175,8 +175,9 @@ browser
 
 #### A1. Общая командная шина Domain
 
-> Статус: **in progress**. ID 7 и 9–13 добавлены в `ha-model`; исполнители,
-> Web и удаление `ha-web-actions` — следующие подшаги.
+> Статус: **in progress**. ID 7 и 9–13, `SystemCommand` и
+> `DomainHandle::post_system` добавлены. Следующие подшаги — исполнители
+> config/Device, затем Web и Display.
 
 **Проблема.** Сейчас два адаптера подряд:
 

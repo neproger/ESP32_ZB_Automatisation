@@ -1,5 +1,5 @@
 use super::*;
-pub(crate) type CommandHandler = Arc<dyn Fn(&[u8]) -> Result<()> + Send + Sync>;
+pub(crate) type CommandHandler = Arc<dyn Fn(&[u8], u8) -> Result<()> + Send + Sync>;
 
 pub(crate) fn check_source(meta: &FactMeta) -> Result<()> {
     if meta.source >= 32 {
@@ -23,7 +23,7 @@ pub(crate) struct PreparedCommand {
     pub(crate) handler: CommandHandler,
     pub(crate) args: Vec<u8>,
     target: Option<OwnedTarget>,
-    meta: FactMeta,
+    pub(crate) meta: FactMeta,
     pub(crate) lane: Arc<StdMutex<()>>,
 }
 
@@ -32,6 +32,16 @@ impl Domain {
         &mut self,
         command_type: u32,
         handler: impl Fn(&[u8]) -> Result<()> + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.register_command_with_source(command_type, move |args, _source| handler(args))
+    }
+
+    /// Register an executor that also receives the command source. Services
+    /// that write facts use this to preserve `FactMeta.source`.
+    pub fn register_command_with_source(
+        &mut self,
+        command_type: u32,
+        handler: impl Fn(&[u8], u8) -> Result<()> + Send + Sync + 'static,
     ) -> Result<()> {
         if self
             .commands
@@ -116,7 +126,7 @@ impl Domain {
             .iter()
             .position(|command| command.command_type == command_type)
             .ok_or(Error::NotFound)?;
-        (self.commands[index].handler)(args)?;
+        (self.commands[index].handler)(args, meta.source)?;
         self.publish(
             FactKind::CommandSent,
             Op::Command,

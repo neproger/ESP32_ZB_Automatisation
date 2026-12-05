@@ -141,6 +141,15 @@ impl DomainHandle {
         self.lock_checked()?.register_command(command_type, handler)
     }
 
+    pub fn register_command_with_source(
+        &self,
+        command_type: u32,
+        handler: impl Fn(&[u8], u8) -> Result<()> + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.lock_checked()?
+            .register_command_with_source(command_type, handler)
+    }
+
     pub fn post(
         &self,
         command_type: u32,
@@ -161,10 +170,72 @@ impl DomainHandle {
         let _executor_flag = ThreadFlagGuard::enter(&IN_COMMAND_EXECUTOR);
         let lane = Arc::clone(&prepared.lane);
         let _lane = lane.lock().map_err(|_| Error::InvalidState)?;
-        (prepared.handler)(&prepared.args)?;
+        (prepared.handler)(&prepared.args, prepared.meta.source)?;
         let mut domain = self.lock_checked()?;
         domain.complete_post(&prepared);
         Ok(())
+    }
+
+    /// Post a typed system command. The result is only local acceptance or
+    /// rejection; executors apply it asynchronously in their own tasks.
+    pub fn post_system(
+        &self,
+        command: crate::canonical::SystemCommand,
+        source: u8,
+    ) -> Result<()> {
+        use crate::canonical::{SystemCommand, ENTITY_ENTITY, ENTITY_LOGICAL_DEVICE};
+
+        let args = command.encode().ok_or(Error::InvalidSize)?;
+        let meta = FactMeta {
+            source,
+            value: Value::NONE,
+        };
+        match &command {
+            SystemCommand::EntityPut { entity, key, .. } => self.post(
+                command.id(),
+                &args,
+                Some(FactTarget {
+                    entity: entity.id(),
+                    key,
+                }),
+                meta,
+            ),
+            SystemCommand::EntityRemove { entity, key } => self.post(
+                command.id(),
+                &args,
+                Some(FactTarget {
+                    entity: entity.id(),
+                    key,
+                }),
+                meta,
+            ),
+            SystemCommand::EntityRename { entity, .. } => {
+                let key = entity.to_le_bytes();
+                self.post(
+                    command.id(),
+                    &args,
+                    Some(FactTarget {
+                        entity: ENTITY_ENTITY,
+                        key: &key,
+                    }),
+                    meta,
+                )
+            }
+            SystemCommand::DeviceRename { device, .. }
+            | SystemCommand::DeviceRemove { device } => {
+                let key = device.to_le_bytes();
+                self.post(
+                    command.id(),
+                    &args,
+                    Some(FactTarget {
+                        entity: ENTITY_LOGICAL_DEVICE,
+                        key: &key,
+                    }),
+                    meta,
+                )
+            }
+            _ => self.post(command.id(), &args, None, meta),
+        }
     }
 
     pub fn dispatch_once(&self) -> Result<usize> {

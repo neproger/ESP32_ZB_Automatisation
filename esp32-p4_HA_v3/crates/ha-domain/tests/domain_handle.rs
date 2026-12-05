@@ -516,3 +516,38 @@ fn transaction_holds_mutex_until_closure_exits() {
     #[cfg(feature = "p4-lock-metrics")]
     assert!(ha_domain::p4_lock_metrics().hold_max_us >= 10_000);
 }
+
+#[test]
+fn post_system_encodes_command_and_keeps_source() {
+    use ha_domain::canonical::{ConfigEntity, SystemCommand};
+
+    let domain = handle();
+    let command = SystemCommand::EntityPut {
+        entity: ConfigEntity::Group,
+        key: vec![1; 8],
+        record: vec![2; 32],
+    };
+    let expected = command.encode().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    domain
+        .register_command_with_source(command.id(), move |args, source| {
+            sink.lock().unwrap().extend_from_slice(args);
+            assert_eq!(source, 2);
+            Ok(())
+        })
+        .unwrap();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(4);
+    domain
+        .with_mut(|domain| domain.subscribe_channel(Filter::all(), sender))
+        .unwrap();
+
+    domain.post_system(command, 2).unwrap();
+    assert_eq!(*seen.lock().unwrap(), expected);
+    domain.dispatch_once().unwrap();
+    let fact = receiver.try_recv().unwrap();
+    assert_eq!(fact.kind, FactKind::CommandSent);
+    assert_eq!(fact.source, 2);
+    assert_eq!(fact.entity, 7);
+    assert_eq!(fact.key(), &[1; 8]);
+}

@@ -195,3 +195,67 @@
         assert_eq!(WeatherRecord::decode(&bytes), Some(weather));
         assert!(WeatherRecord::decode(&bytes[..15]).is_none());
     }
+
+    #[test]
+    fn system_command_roundtrips_and_validates_geometry() {
+        let commands = [
+            SystemCommand::Discovery(60),
+            SystemCommand::WifiScan,
+            SystemCommand::WifiConnect {
+                ssid: "HomeNet".to_string(),
+                password: "secret".to_string(),
+            },
+            SystemCommand::Property(CanonicalCommand {
+                entity: 0x1122_3344_5566_7788,
+                property: 1,
+                action: 1,
+                value: CommandValue::None,
+            }),
+            SystemCommand::EntityRename {
+                entity: 0x1122_3344_5566_7788,
+                name: "Lamp".to_string(),
+            },
+            SystemCommand::Settings(50),
+            SystemCommand::AutomationEnable {
+                automation: 7,
+                enabled: true,
+            },
+            SystemCommand::EntityPut {
+                entity: ConfigEntity::Group,
+                key: vec![1; GROUP_KEY_LEN],
+                record: vec![2; GROUP_RECORD_LEN],
+            },
+            SystemCommand::EntityRemove {
+                entity: ConfigEntity::GroupItem,
+                key: vec![3; GROUP_ITEM_KEY_LEN],
+            },
+            SystemCommand::DeviceRename {
+                device: 0x1122_3344_5566_7788,
+                name: "Panel".to_string(),
+            },
+            SystemCommand::DeviceRemove {
+                device: 0x1122_3344_5566_7788,
+            },
+        ];
+
+        for command in commands {
+            let id = command.id();
+            let args = command.encode().expect("encode");
+            assert_eq!(SystemCommand::decode(id, &args), Some(command));
+        }
+
+        assert_eq!(
+            SystemCommand::EntityPut {
+                entity: ConfigEntity::Group,
+                key: vec![1; GROUP_KEY_LEN],
+                record: vec![2; GROUP_RECORD_LEN - 1],
+            }
+            .encode(),
+            None
+        );
+        assert_eq!(
+            SystemCommand::decode(COMMAND_ENTITY_PUT, &[0, 0, 0, 0]),
+            None
+        );
+        assert_eq!(SystemCommand::decode(999, &[]), None);
+    }

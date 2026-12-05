@@ -1,6 +1,6 @@
 # V3 — аудит команд и единый протокол
 
-> Статус: **audit + target protocol; внедрение не начато** (кроме ID команд).
+> Статус: **Domain protocol layer добавлен; Web/Display ещё не переподключены**.
 > Дата: 2026-12-05.
 > Связанные документы:
 > [V3_UNIFIED_PROTOCOL_CLEANUP.md](V3_UNIFIED_PROTOCOL_CLEANUP.md),
@@ -180,9 +180,8 @@ executor'ов.
 - `COMMAND_SETTINGS` не входит в `ENTITY_PUT`; это patch.
 - `COMMAND_AUTOMATION_ENABLE` не входит в UI как `ENTITY_PUT`; это patch.
 - `ENTITY_RENAME`/`DEVICE_*` — lifecycle, не generic PUT.
-- Для `ENTITY_PUT/REMOVE` нужен единый `config_geometry(entity) -> (key_len,
-  record_len)`. Место — `ha-model` (canonical forms) или `ha-schema`;
-  выбрать до реализации, чтобы Web/config/MQTT не дублировали размеры.
+- Для `ENTITY_PUT/REMOVE` используется `ConfigEntity::geometry()` в
+  `ha-model`; Web/config/MQTT не дублируют размеры.
 
 ### 5.2. Транспорт
 
@@ -191,7 +190,7 @@ executor'ов.
   (`SNAPSHOT`, `SNAPSHOT_STATE`).
 - `ha-web` не знает `Actions`; он только кодирует/декодирует.
 - `ha-web-service` для системных команд вызывает
-  `DomainHandle::post(cmd, args, None, SOURCE_UI)`.
+  `DomainHandle::post_system(command, SOURCE_UI)`.
 - `VER` поднимается до `4`; старые `WEB_CMD_*` не принимаются.
 - Display/Automation/MQTT используют те же ID и payload'ы.
 
@@ -207,18 +206,23 @@ executor'ов.
 ## 6. План внедрения
 
 1. **ID** — сделано: 7, 9–13 в `ha-model`.
-2. **Geometry** — добавить `config_geometry` и тесты размеров.
-3. **Executors** — `ha-config` (8, 10, 11), `ha-device` (7, 12, 13);
-   обе задачи с bounded-очередями, flash вне transport task.
-4. **Web codec** — `VER=4`, системные ID, `ENTITY_PUT/REMOVE`; удалить
+2. **Domain protocol** — сделано: `SystemCommand`, `ConfigEntity`,
+   `ConfigEntity::geometry`, `DomainHandle::post_system`,
+   `register_command_with_source`.
+3. **Geometry** — сделано внутри `ConfigEntity::geometry`; тесты
+   roundtrip/размеров есть.
+4. **Executors** — `ha-config` (8, 10, 11), `ha-device` (7, 12, 13);
+   обе задачи с bounded-очередями, flash вне transport task. Это следующий
+   шаг перед Web.
+5. **Web codec** — `VER=4`, системные ID, `ENTITY_PUT/REMOVE`; удалить
    `WEB_CMD_*`.
-5. **Web service** — `Domain.post` для всех команд; удалить `Actions` и
-   `ha-web-actions`.
-6. **Web UI** — генерировать `COMMAND_*`, переписать `*_PUT/REMOVE` на
+6. **Web service** — `Domain.post_system` для всех команд; удалить `Actions`
+   и `ha-web-actions`.
+7. **Web UI** — генерировать `COMMAND_*`, переписать `*_PUT/REMOVE` на
    generic entity; сохранить `SNAPSHOT`.
-7. **Display/Automation** — те же константы; `AUTOMATION_ENABLE=9` уже
+8. **Display/Automation** — те же константы; `AUTOMATION_ENABLE=9` уже
    применён.
-8. **P4 smoke** — toggle, discovery, group put/remove, automation put/remove,
+9. **P4 smoke** — toggle, discovery, group put/remove, automation put/remove,
    rename, device remove.
 
 ## 7. Открытые решения
