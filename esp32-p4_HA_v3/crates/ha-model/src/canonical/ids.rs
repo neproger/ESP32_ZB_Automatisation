@@ -71,11 +71,18 @@ pub const ACTION_TOGGLE: ActionId = 3;
 pub const ACTION_SET: ActionId = 4;
 
 pub const COMMAND_DISCOVERY: u32 = 3;
-pub const COMMAND_PROPERTY: u32 = 6;
 pub const COMMAND_WIFI_SCAN: u32 = 4;
 pub const COMMAND_WIFI_CONNECT: u32 = 5;
-pub const COMMAND_AUTOMATION_ENABLE: u32 = 7;
+pub const COMMAND_PROPERTY: u32 = 6;
+/// V2 `HA_CMD_ENTITY_RENAME`; keep the V2 number.
+pub const COMMAND_ENTITY_RENAME: u32 = 7;
 pub const COMMAND_SETTINGS: u32 = 8;
+/// V3 extension; 7 is reserved for V2 entity rename.
+pub const COMMAND_AUTOMATION_ENABLE: u32 = 9;
+pub const COMMAND_ENTITY_PUT: u32 = 10;
+pub const COMMAND_ENTITY_REMOVE: u32 = 11;
+pub const COMMAND_DEVICE_RENAME: u32 = 12;
+pub const COMMAND_DEVICE_REMOVE: u32 = 13;
 pub const COMMAND_RECORD_LEN: usize = 32;
 
 pub const EVENT_SINGLE_PRESS: EventId = 1;

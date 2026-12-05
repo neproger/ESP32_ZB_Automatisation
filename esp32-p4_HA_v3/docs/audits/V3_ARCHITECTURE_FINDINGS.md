@@ -23,7 +23,7 @@
 | F6 | Should fix | ABI/modularity | `ha-device`/`ha-model` | Device вручную разбирает canonical records | D1 | open |
 | F7 | Should fix | correctness | `ha-display` | Подписка идёт после initial read | C3 | open |
 | F8 | Should fix | ABI/test | `ha-web`/`web-ui` | Схема продублирована в Rust и JS | A2 | open |
-| F9 | Should fix | architecture/test | `ha-web-actions` | Лишний consumer-адаптер вне workspace | A1 | open |
+| F9 | Should fix | architecture/test | `ha-web-actions`/`ha-web` | Нет общей командной шины; Web-адаптер и отдельный `WEB_CMD` | A1 | open |
 | F10 | Should fix | perf/doc | `ha-web-service` | `/model.bin` пересобирается на каждый запрос | E1 | open |
 | F11 | Should fix | memory/parity | `ha-domain` | Payload ring аллоцирует каждый payload | B3 | open |
 | F12 | Should fix | correctness | `ha-web-service` | Snapshot молча пропускает таблицу | E2 | open |
@@ -143,12 +143,18 @@
 - **Где:** `crates/ha-web-actions/`, `crates/ha-web/src/lib.rs` (`Actions`),
   `crates/ha-app/src/main.rs`.
 - **Что не так:** Web Action переводится в Domain/config/Device через
-  отдельный адаптер; это второй смысловой слой. В V2 `web_commands.c`
-  вызывал Domain/Device напрямую.
+  отдельный адаптер, а Web использует отдельные `WEB_CMD_*` ID вместо
+  системных `COMMAND_*`. В V2 `web_commands.c` вызывал Domain/Device
+  напрямую; V3 должен сделать CRUD/rename общими командами Domain.
+  Дополнительно ID 7 в V3 (`AUTOMATION_ENABLE`) не совпадает с V2
+  (`ENTITY_RENAME`).
 - **Сценарий:** любое изменение Web-команды требует правок в адаптере;
-  маппинг не входит в workspace-тесты.
-- **Почему важно:** нарушает принцип «один язык системы».
-- **Исправление:** прямой dispatcher в `ha-web-service`, удалить
+  маппинг не входит в workspace-тесты, а ID команд расходятся с V2.
+- **Почему важно:** нарушает принцип «один язык системы»; Web, Display и
+  будущий MQTT не могут переиспользовать один набор команд.
+- **Исправление:** общая командная шина Domain: `ENTITY_RENAME=7` как в V2,
+  `AUTOMATION_ENABLE=9`, `ENTITY_PUT/REMOVE=10/11`,
+  `DEVICE_RENAME/REMOVE=12/13`; Web/Display/MQTT постят одни ID; удалить
   `ha-web-actions` и `ha_web::Actions`. Шаг A1.
 
 ### F10. `/model.bin` пересобирается на каждый запрос

@@ -75,7 +75,17 @@
         assert_eq!(SOURCE_AUTOMATION, 3);
         assert_eq!(SOURCE_SYSTEM, 4);
         assert_eq!(SOURCE_WIFI, 5);
+        assert_eq!(COMMAND_DISCOVERY, 3);
+        assert_eq!(COMMAND_WIFI_SCAN, 4);
+        assert_eq!(COMMAND_WIFI_CONNECT, 5);
         assert_eq!(COMMAND_PROPERTY, 6);
+        assert_eq!(COMMAND_ENTITY_RENAME, 7);
+        assert_eq!(COMMAND_SETTINGS, 8);
+        assert_eq!(COMMAND_AUTOMATION_ENABLE, 9);
+        assert_eq!(COMMAND_ENTITY_PUT, 10);
+        assert_eq!(COMMAND_ENTITY_REMOVE, 11);
+        assert_eq!(COMMAND_DEVICE_RENAME, 12);
+        assert_eq!(COMMAND_DEVICE_REMOVE, 13);
     }
 
     #[test]

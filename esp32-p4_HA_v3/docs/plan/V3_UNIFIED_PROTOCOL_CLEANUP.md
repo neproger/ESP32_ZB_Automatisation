@@ -1,8 +1,10 @@
 # V3 — единый протокол и архитектурная чистка
 
-> Статус: **план; код ещё не меняется**.
+> Статус: **A3 fixed; A1/A2 в работе**.
 > Основание: аудит V3 от 2026-12-04 и решение оператора: система должна
 > работать на одном языке, без адаптеров между потребителями и Domain.
+> Команды, события и подписки — общие для Web, Display, Automation и будущего
+> MQTT; различается только транспорт.
 > Полный перечень проблем: [V3_ARCHITECTURE_FINDINGS.md](../audits/V3_ARCHITECTURE_FINDINGS.md).
 > Базовый план портирования Stages 1–8 закрыт:
 > [V2_TO_RUST_PORTING_PLAN.md](../archive/plan/V2_TO_RUST_PORTING_PLAN.md).
@@ -40,6 +42,50 @@ Web не является адаптером. Web — клиент, которы
 байтами. Команда браузера — это тот же `CanonicalCommand`, что команда
 Display или Automation, а не отдельный `Actions`-словарь.
 
+## 0.1. Команда — intent, а не вызов
+
+Это правило нельзя размывать при переходе на общую командную шину.
+
+```text
+client → Domain.post(COMMAND_*) → короткий executor → очередь сервиса
+                                                        │
+                                                        ▼
+                                          применение / radio / flash
+                                                        │
+                                                        ▼
+                                      Domain state + Journal fact
+                                                        │
+                                                        ▼
+                                             subscribers (Web/Display/MQTT)
+```
+
+- Команда не создаёт `future`, `oneshot`, pending-запись или ожидание ACK.
+- `Domain.post` возвращает только локальный результат: команда известна и
+  принята исполнителем, либо отвергнута. Это не подтверждение применения.
+- Executor короткий: проверить args и сделать `try_send` в bounded-очередь
+  сервиса. Flash/radio/socket — в задаче сервиса, не в executor и не в
+  transport task.
+- `COMMAND_SENT` — audit-факт, а не state и не ACK. Он не означает, что
+  устройство что-то применило.
+- Результат применения — обычный факт: `ENTITY_UPSERTED`/`ENTITY_REMOVED`
+  или report от устройства. Подписчики читают state из Domain.
+- Domain — единственный canonical state в рантайме. Клиент не хранит
+  source of truth и не ждёт ответа, чтобы показать новое состояние.
+- Pending/retry/timeout, если нужны, живут внутри сервиса/adapter и не
+  протекают в Domain API.
+
+Различие по типам команд:
+
+- `COMMAND_PROPERTY`, `COMMAND_DISCOVERY`, `COMMAND_WIFI_*` — intent к
+  устройству/радио. State меняется только report/фактом, не командой.
+- `COMMAND_ENTITY_PUT/REMOVE`, `COMMAND_*_RENAME`, `COMMAND_DEVICE_REMOVE` —
+  config mutation. Когда сервис применил её, он пишет Domain и публикует
+  `ENTITY_UPSERTED`/`ENTITY_REMOVED`. Клиент узнаёт результат из факта.
+- `COMMAND_AUTOMATION_ENABLE` — config mutation правила; automation task
+  пишет запись и публикует факт. Срабатывание правила — отдельный факт.
+
+Никто в системе никого не ждёт: ни transport, ни Domain, ни сервис.
+
 ## 1. Что сейчас не так
 
 Сейчас в consumer-пути появился второй смысловой слой:
@@ -56,14 +102,15 @@ browser
 это оператор называет костылём: система работает через адаптер, хотя должна
 работать на одном протоколе.
 
-В V2 такого слоя не было. `web_commands.c` напрямую вызывал:
+Вторая проблема — отдельный набор `WEB_CMD_*` в браузере. Display и Automation
+посылают системные `COMMAND_*`, а Web — свои `WEB_CMD_*`, которые нужно
+переводить. Это второй словарь команд.
 
-- `domain_post(HA_CMD_PROPERTY)`;
-- `domain_entity_put` / `domain_entity_remove`;
-- `device_rename` / `device_remove`.
-
-То есть Web был клиентом Domain/Device, а не отдельной семантической
-прослойкой.
+В V2 `web_commands.c` хотя бы вызывал `domain_post`, `domain_entity_put`,
+`device_rename` напрямую. V3 должен пойти дальше: **не просто убрать
+`ha-web-actions`, а сделать CRUD и rename такими же командами Domain, как
+`COMMAND_PROPERTY`**. Тогда Web, Display, Automation и будущий MQTT будут
+посылать один и тот же набор команд.
 
 ## 2. Целевая картина
 
@@ -83,30 +130,34 @@ browser
 
 Правила:
 
-- `ha-model` — единственный словарь.
-- Domain — единственный writer canonical state.
-- Web/Display — клиенты. Они могут читать Domain и вызывать общие
-  Domain/Device/config операции.
+- `ha-model` — единственный словарь команд, событий и записей.
+- Domain — единственный вход для команд клиентов и единственный writer state.
+- Web/Display — клиенты. Они читают Domain и постят общие команды в Domain.
+- Config/Device/Zigbee/Wi-Fi/Automation — исполнители команд, зарегистрированные
+  в Domain. Клиент не знает, кто именно исполнит команду.
 - Automation/System — сервисы. Они не вызывают Web/Display/Zigbee.
 - Zigbee — единственный адаптер: ZCL ↔ canonical.
-- Никакой второй модели, DTO, JSON-схемы или `Actions`-словаря в consumers.
+- Никакой второй модели, DTO, JSON-схемы, `Actions`-словаря или
+  `WEB_CMD_*`-словаря в consumers.
 
 ## 3. Правила зависимостей (поправка к V3_LAYERS)
 
 Текущий `V3_LAYERS.md` говорит «сервисы не зависят друг от друга». Это
-остаётся. Но клиенты Web/Display — не сервисы в этом смысле: им разрешено
-вызывать Domain, Device и config, как в V2 `web_commands.c`.
+остаётся. Клиенты Web/Display вообще не должны знать config/Device: они знают
+только Domain и общий набор команд.
 
 Предлагаемая формулировка:
 
-- `Web/Display → Domain + ha-model`: обязательно.
-- `Web → Device/config`: разрешено, потому что Web — клиент, а не сервис.
+- `Web/Display → Domain + ha-model`: единственный путь.
+- `Web/Display → Domain::post(COMMAND_*)` — все мутации.
+- `Web/Display → Domain::entity_*` — только чтение/snapshot.
+- `config/Device → Domain`: исполнители команд и обычные сервисные операции.
 - `services → services`: запрещено.
 - `adapter → Domain + ha-model`: разрешено.
 - `Domain → Zigbee/Web/Display`: запрещено.
-- `ha-web` не знает config/Device/Domain; он знает только framing.
-- `ha-web-service` знает Domain/Device/config; он не содержит бизнес-логики,
-  только transport dispatch.
+- `ha-web` не знает Domain/config/Device; он знает только framing.
+- `ha-web-service` знает Domain + framing; он не знает config/Device.
+- `ha-config`/`ha-device` регистрируют команды и выполняют их в своих задачах.
 
 Эту поправку нужно внести в `V3_LAYERS.md` до удаления `ha-web-actions`.
 
@@ -121,54 +172,108 @@ browser
 
 ### A. Единый протокол
 
-#### A1. Убрать `ha-web-actions` и `ha_web::Actions`
+#### A1. Общая командная шина Domain
 
-**Проблема.** `ha-web-actions` переводит Web Action в Domain/config/Device.
-Это второй смысловой язык. `ha_web::Actions` заставляет транспорт знать о
-callback-интерфейсе потребителя.
+> Статус: **in progress**. ID 7 и 9–13 добавлены в `ha-model`; исполнители,
+> Web и удаление `ha-web-actions` — следующие подшаги.
+
+**Проблема.** Сейчас два адаптера подряд:
+
+1. `ha-web-actions` переводит Web Action в Domain/config/Device.
+2. Web использует отдельные `WEB_CMD_*` ID, а Display/Automation — системные
+   `COMMAND_*`. Это второй командный словарь.
+
+Дополнительно V3 уже разошёлся с V2 по ID: в V2 `HA_CMD_ENTITY_RENAME = 7`,
+а в V3 `7 = COMMAND_AUTOMATION_ENABLE`. Это надо исправить в рамках A1.
+
+**Решение.** Все клиенты посылают в Domain один набор команд. Клиент не
+знает, кто исполнит команду: Zigbee, Wi-Fi, config, Device или Automation.
+
+Канонические ID:
+
+| ID | Команда | Args | Исполнитель |
+|---:|---|---|---|
+| 3 | `COMMAND_DISCOVERY` | `u8 seconds` | Zigbee |
+| 4 | `COMMAND_WIFI_SCAN` | — | Wi-Fi |
+| 5 | `COMMAND_WIFI_CONNECT` | canonical Wi-Fi args | Wi-Fi |
+| 6 | `COMMAND_PROPERTY` | `ha_property_command_t` (32) | Zigbee |
+| 7 | `COMMAND_ENTITY_RENAME` | `ha_entity_rename_t` (40) | Device |
+| 8 | `COMMAND_SETTINGS` | `u8 brightness` | config |
+| 9 | `COMMAND_AUTOMATION_ENABLE` | `u64 id + u8 enabled` | Automation |
+| 10 | `COMMAND_ENTITY_PUT` | `u32 entity + key + record` | config |
+| 11 | `COMMAND_ENTITY_REMOVE` | `u32 entity + key` | config |
+| 12 | `COMMAND_DEVICE_RENAME` | `u64 device + name[32]` | Device |
+| 13 | `COMMAND_DEVICE_REMOVE` | `u64 device` | Device |
+
+Правила:
+
+- `COMMAND_ENTITY_PUT/REMOVE` принимают только config-типы: `AUTOMATION`,
+  `GROUP`, `GROUP_ITEM`, `GROUP_AUTOMATION`, `LOCATION`, `SETTINGS`.
+  `PROPERTY_STATE`, `ENTITY`, `LOGICAL_DEVICE`, `CAPABILITIES`, `WEATHER`,
+  `WIFI_*` клиентам запрещены.
+- `COMMAND_ENTITY_REMOVE` для `GROUP`/`AUTOMATION` использует существующий
+  cascade в `ha-config`.
+- `COMMAND_ENTITY_RENAME` — только `ENTITY`; `COMMAND_DEVICE_*` — только
+  `LOGICAL_DEVICE`.
+- Flash-запись выполняет не transport task, а задача config/Device:
+  executor только копирует args и делает `try_send` в bounded-очередь.
+- `Domain.post` возвращает только локальный accept/reject. Это не ACK и не
+  ожидание применения; pending/future в Domain не появляются.
+- `COMMAND_SENT` означает «команда принята исполнителем», а не «применена».
+  Результат — `ENTITY_UPSERTED`/`ENTITY_REMOVED` или report/`ERROR`-факт.
+  Клиент не ждёт ответа: он обновляется по факту.
+
+Транспортная граница:
+
+- `SNAPSHOT` и `SNAPSHOT_STATE` остаются transport control, не командами
+  системы.
+- Web `COMMAND` frame: `[cmd u8][args]`, где `cmd` — системный ID 3–13.
+- `VER` Web-протокола поднимается до `4`: старые `WEB_CMD_*` больше не
+  принимаются.
 
 **Решение (пошагово, без big-bang).**
 
-1. В `ha-web-service` добавить `commands.rs` — прямой dispatcher по образцу
-   V2 `web_commands.c`, рядом со старым `Actions`-путём.
-2. Перевести первые команды на прямой путь: `PROPERTY_COMMAND`,
-   `DISCOVERY`. P4 smoke: toggle и открытие сети.
-3. Перевести CRUD/rename/remove: `GROUP_PUT/REMOVE`,
-   `GROUP_ITEM_PUT/REMOVE`, `GROUP_AUTOMATION_PUT/REMOVE`,
-   `AUTOMATION_PUT/REMOVE`, `LOCATION_PUT`, `ENTITY_RENAME`,
-   `DEVICE_RENAME`, `LOGICAL_DEVICE_REMOVE`. P4 smoke после каждой группы.
-4. Удалить `Actions`/`ActionRequest` и `crates/ha-web-actions`.
-5. `ha-web` оставить чистым codec: header, frame, `parse_property_command`,
-   `parse_key_record`, `parse_rename`.
-6. Dispatcher вызывает:
-   - `DomainHandle::post(COMMAND_PROPERTY, canonical_args, …)`;
-   - `DomainHandle::entity_put/remove` или `ha-config` для CRUD;
-   - `ha-device::rename` / `ha-device::remove`.
-7. `ha-web-service` валидирует длину canonical form и вызывает систему
-   напрямую. Никаких `ActionRequest`/`Actions`.
+1. Добавить ID 9–13 в `ha-model`; восстановить `COMMAND_ENTITY_RENAME = 7`;
+   перенести `COMMAND_AUTOMATION_ENABLE` с 7 на 9.
+2. `ha-config::start` регистрирует `COMMAND_ENTITY_PUT/REMOVE` и выполняет их
+   в своей задаче; `ha-device::start` регистрирует `COMMAND_ENTITY_RENAME`,
+   `COMMAND_DEVICE_RENAME`, `COMMAND_DEVICE_REMOVE` и выполняет их в своей
+   задаче.
+3. `ha-web` оставить codec: `SNAPSHOT` control + `COMMAND` frame. Удалить
+   `WEB_CMD_*` и `Actions`.
+4. `ha-web-service` вызывает `DomainHandle::post(cmd, args, None, SOURCE_UI)`
+   для всех системных команд. Никаких `Actions`/config/Device.
+5. Перевести Web UI на системные ID и generic `ENTITY_PUT/REMOVE`.
+6. Display/Automation выровнять по тем же константам (`AUTOMATION_ENABLE`
+   теперь 9).
+7. Удалить `ha-web-actions`; обновить Cargo, `ha-app`, `V3_LAYERS`.
 
 **Файлы.**
 
-- `crates/ha-web/src/lib.rs` — удалить `Actions`, оставить codec.
-- `crates/ha-web-service/src/lib.rs` — заменить `actions()` на прямой вызов.
-- `crates/ha-web-service/src/commands.rs` — новый transport dispatcher.
+- `crates/ha-model/src/canonical/ids.rs` — ID 7, 9–13.
+- `crates/ha-config/src/lib.rs` — команды 10/11 + task queue.
+- `crates/ha-device/src/lib.rs` — команды 7/12/13 + task queue.
+- `crates/ha-web/src/lib.rs` — codec, transport controls, `VER=4`.
+- `crates/ha-web-service/src/lib.rs` — `domain.post` для всех команд.
 - `crates/ha-web-actions/` — удалить.
-- `crates/ha-app/Cargo.toml` — убрать зависимость.
-- `Cargo.toml` — убрать `ha-web-actions` из `exclude`.
-- `docs/architecture/V3_LAYERS.md` — обновить владение и зависимости.
+- `web-ui/src/proto.js` — системные ID.
+- `crates/ha-app/src/main.rs` — убрать `WebActions`, запустить
+  `ha_device::start`.
+- `docs/architecture/V3_LAYERS.md` — клиенты знают только Domain.
 
 **Приёмка.**
 
-- После подшагов 2 и 3: build/flash, P4 smoke соответствующей группы команд.
-- `ha_web::Actions` больше не существует.
-- `ha-web-actions` больше не существует.
-- `ha-web-service` вызывает Domain/Device/config напрямую.
-- Browser-команда и Display-команда используют один `CanonicalCommand`.
-- `cargo test --workspace`, clippy, P4 smoke: Web CRUD/rename/toggle.
+- После шага 2: build/flash, P4 smoke toggle/discovery.
+- После шага 5: P4 smoke CRUD/rename/remove.
+- `ha_web::Actions` и `ha-web-actions` больше не существуют.
+- Web/Display/Automation используют один набор `COMMAND_*`.
+- `ha-web-service` зависит только от Domain + framing.
+- `cargo test --workspace`, clippy, P4 smoke.
 
-**Риск.** `ha-web-service` станет зависеть от config/Device. Это допустимо
-для клиента и соответствует V2. Важно не переносить туда бизнес-логику:
-dispatcher только разбирает canonical args и вызывает существующую операцию.
+**Риск.** Меняются ID команд и Web `VER`; старый браузер несовместим.
+Это осознанный protocol bump, потому что UI встраивается в прошивку.
+Flash-запись уходит в задачи config/Device, иначе вернётся старый crash
+httpd-задачи.
 
 #### A2. Один словарь для browser и Rust
 
@@ -181,7 +286,7 @@ dispatcher только разбирает canonical args и вызывает с
 1. Оставить wire-формат canonical verbatim.
 2. Генерировать `web-ui/src/canonical.js` из `ha-model`:
    - `ENTITY_*`;
-   - `CMD_*`;
+   - `COMMAND_*` (системные ID) + transport controls `SNAPSHOT*`;
    - `SIZES`;
    - `PROPERTY_*`, `ACTION_*`, `EVENT_*`, `VALUE_KIND_*`.
 3. `proto.js` и `model.js` импортируют сгенерированные константы.
@@ -413,7 +518,7 @@ bounded-буфере; frame отдавать в очередь без лишне
 
 | Шаг | Работа | Зависит от | Статус | Результат |
 |---|---|---|---|---|
-| 1 | A1 + A2 + A3 | — | todo | Удалён `ha-web-actions`; один canonical язык |
+| 1 | A1 + A2 + A3 | — | in progress (A3 fixed; command IDs added) | Удалён `ha-web-actions`; один canonical язык |
 | 2 | B1 | — | todo | Domain storage в platform |
 | 3 | B2 | — | todo | Dispatcher без Domain-lock |
 | 4 | C1 | — | todo | Нет boot-срабатываний Automation |
@@ -440,7 +545,10 @@ P4 smoke — после шагов, которые меняют Web/Display/Zigb
 
 - В consumer-пути нет адаптеров: только canonical `ha-model`.
 - `ha-web-actions` и `ha_web::Actions` удалены.
-- Web, Display, Automation используют один `CanonicalCommand`/Domain API.
+- Web, Display, Automation используют один набор `COMMAND_*`/Domain API.
+- Web/Display не вызывают config/Device напрямую.
+- Команда не создаёт pending/ожидание; результат — факт в Journal.
+- Domain — единственный canonical state в рантайме.
 - Zigbee — единственный адаптер ZCL ↔ canonical.
 - Domain storage не зависит от Zigbee.
 - Dispatcher не держит Domain-lock во время рассылки.
@@ -463,8 +571,10 @@ P4 smoke — после шагов, которые меняют Web/Display/Zigb
    перевести cursor Automation на голову Journal?
 2. **B4:** перенести `Value/ValueType` в Domain или разрешить зависимость
    Domain → value-vocabulary?
-3. **A1:** Web вызывает `ha-config`/`ha-device` напрямую, или CRUD тоже
-   становится Domain-командой? Рекомендация — напрямую, как V2
-   `web_commands.c`.
-4. **A2:** генерация JS-констант на build-шаге Rust или отдельный
+3. **A1:** подтвердить ID команд и protocol bump `VER=4`. Рекомендация —
+   таблица выше: `ENTITY_RENAME=7` как в V2, `AUTOMATION_ENABLE=9`,
+   CRUD/Device — 10–13.
+4. **A1:** нужен ли `COMMAND_SENT` target для CRUD (entity/key в audit-факте)
+   или достаточно `args`? Это влияет только на диагностику.
+5. **A2:** генерация JS-констант на build-шаге Rust или отдельный
    `npm`-скрипт из JSON?
