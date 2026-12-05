@@ -3,25 +3,76 @@
 use std::sync::mpsc::{sync_channel, Receiver};
 
 use ha_domain::canonical::{
-    LocationRecord, SettingsRecord, COMMAND_SETTINGS, ENTITY_AUTOMATION, ENTITY_GROUP,
+    ConfigEntity, LocationRecord, SettingsRecord, SystemCommand, COMMAND_ENTITY_PUT,
+    COMMAND_ENTITY_REMOVE, COMMAND_SETTINGS, ENTITY_AUTOMATION, ENTITY_GROUP,
     ENTITY_GROUP_AUTOMATION, ENTITY_GROUP_ITEM, ENTITY_LOCATION, ENTITY_SETTINGS,
     GROUP_ITEM_KEY_LEN, LOCATION_RECORD_LEN, SETTINGS_ID, SETTINGS_RECORD_LEN, SOURCE_SYSTEM,
-    SOURCE_UI, SYSTEM_DEVICE_UID,
+    SYSTEM_DEVICE_UID,
 };
 use ha_domain::{DomainHandle, DomainTransaction, FactMeta, Value};
 
-/// Config service: owns persistent settings writes. Display posts a command;
-/// this task performs the read-modify-write outside the command executor.
+enum ConfigRequest {
+    Settings { brightness: u8, source: u8 },
+    Put { entity: ConfigEntity, key: Vec<u8>, record: Vec<u8>, source: u8 },
+    Remove { entity: ConfigEntity, key: Vec<u8>, source: u8 },
+}
+
+/// Config service: owns persistent config writes. Executors only enqueue;
+/// the task performs Domain writes and flash outside the transport task.
 pub fn start(domain: DomainHandle) -> Result<(), String> {
     let (sender, receiver) = sync_channel(8);
+    let settings_tx = sender.clone();
     domain
-        .register_command(COMMAND_SETTINGS, move |args| {
-            let brightness = *args.first().ok_or(ha_domain::Error::InvalidSize)?;
-            sender
-                .try_send(brightness)
+        .register_command_with_source(COMMAND_SETTINGS, move |args, source| {
+            if args.len() != 1 {
+                return Err(ha_domain::Error::InvalidSize);
+            }
+            settings_tx
+                .try_send(ConfigRequest::Settings {
+                    brightness: args[0],
+                    source,
+                })
                 .map_err(|_| ha_domain::Error::NoSpace)
         })
-        .map_err(|error| format!("config command: {error:?}"))?;
+        .map_err(|error| format!("config settings command: {error:?}"))?;
+    let put_tx = sender.clone();
+    domain
+        .register_command_with_source(COMMAND_ENTITY_PUT, move |args, source| {
+            let Some(SystemCommand::EntityPut {
+                entity,
+                key,
+                record,
+            }) = SystemCommand::decode(COMMAND_ENTITY_PUT, args)
+            else {
+                return Err(ha_domain::Error::InvalidSize);
+            };
+            put_tx
+                .try_send(ConfigRequest::Put {
+                    entity,
+                    key,
+                    record,
+                    source,
+                })
+                .map_err(|_| ha_domain::Error::NoSpace)
+        })
+        .map_err(|error| format!("config put command: {error:?}"))?;
+    let remove_tx = sender;
+    domain
+        .register_command_with_source(COMMAND_ENTITY_REMOVE, move |args, source| {
+            let Some(SystemCommand::EntityRemove { entity, key }) =
+                SystemCommand::decode(COMMAND_ENTITY_REMOVE, args)
+            else {
+                return Err(ha_domain::Error::InvalidSize);
+            };
+            remove_tx
+                .try_send(ConfigRequest::Remove {
+                    entity,
+                    key,
+                    source,
+                })
+                .map_err(|_| ha_domain::Error::NoSpace)
+        })
+        .map_err(|error| format!("config remove command: {error:?}"))?;
     std::thread::Builder::new()
         .name("config".into())
         .stack_size(4096)
@@ -30,15 +81,42 @@ pub fn start(domain: DomainHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn run(domain: DomainHandle, receiver: Receiver<u8>) {
-    while let Ok(brightness) = receiver.recv() {
-        if let Err(error) = apply_settings(&domain, brightness) {
-            log::warn!("config: settings update failed: {error:?}");
+fn run(domain: DomainHandle, receiver: Receiver<ConfigRequest>) {
+    while let Ok(request) = receiver.recv() {
+        match request {
+            ConfigRequest::Settings { brightness, source } => {
+                if let Err(error) = apply_settings(&domain, brightness, source) {
+                    log::warn!("config: settings update failed: {error:?}");
+                }
+            }
+            ConfigRequest::Put {
+                entity,
+                key,
+                record,
+                source,
+            } => {
+                if let Err(error) = put_record(&domain, source, entity.id(), &key, &record) {
+                    log::warn!("config: put failed: {error:?}");
+                }
+            }
+            ConfigRequest::Remove { entity, key, source } => {
+                if entity == ConfigEntity::Location {
+                    log::warn!("config: location removal is not allowed");
+                    continue;
+                }
+                if let Err(error) = remove(&domain, source, entity.id(), &key) {
+                    log::warn!("config: remove failed: {error:?}");
+                }
+            }
         }
     }
 }
 
-fn apply_settings(domain: &DomainHandle, brightness: u8) -> Result<(), ha_domain::Error> {
+fn apply_settings(
+    domain: &DomainHandle,
+    brightness: u8,
+    source: u8,
+) -> Result<(), ha_domain::Error> {
     domain.transaction::<(), ha_domain::Error>(|transaction| {
         let key = [SETTINGS_ID];
         let mut bytes = [0u8; SETTINGS_RECORD_LEN];
@@ -48,15 +126,7 @@ fn apply_settings(domain: &DomainHandle, brightness: u8) -> Result<(), ha_domain
             Err(error) => return Err(error),
         };
         settings.brightness_pct = brightness.min(100);
-        transaction.entity_put(
-            ENTITY_SETTINGS,
-            &key,
-            &settings.encode(),
-            FactMeta {
-                source: SOURCE_UI as u8,
-                value: Value::NONE,
-            },
-        )?;
+        transaction.entity_put(ENTITY_SETTINGS, &key, &settings.encode(), meta(source))?;
         Ok(())
     })
 }
@@ -278,7 +348,7 @@ pub fn remove_automation(
 mod tests {
     use super::*;
     use ha_domain::canonical::{
-        AUTOMATION_RECORD_LEN, GROUP_ITEM_RECORD_LEN, GROUP_KEY_LEN, GROUP_RECORD_LEN,
+        AUTOMATION_RECORD_LEN, GROUP_ITEM_RECORD_LEN, GROUP_KEY_LEN, GROUP_RECORD_LEN, SOURCE_UI,
     };
     use ha_domain::{Backing, Domain, EntityDesc};
 
@@ -434,11 +504,59 @@ mod tests {
     #[test]
     fn settings_update_clamps_brightness() {
         let domain = settings_domain();
-        apply_settings(&domain, 42).unwrap();
+        apply_settings(&domain, 42, SOURCE_UI as u8).unwrap();
         assert_eq!(brightness(&domain), Some(42));
-        apply_settings(&domain, 250).unwrap();
+        apply_settings(&domain, 250, SOURCE_UI as u8).unwrap();
         assert_eq!(brightness(&domain), Some(100));
     }
+    #[test]
+    fn entity_put_and_remove_commands_are_handled_by_service() {
+        use ha_domain::canonical::{ConfigEntity, SystemCommand};
+
+        let domain = domain();
+        start(domain.clone()).unwrap();
+        let group = 0x7777_u64;
+        let key = group.to_le_bytes();
+        let record = [0xabu8; GROUP_RECORD_LEN];
+        domain
+            .post_system(
+                SystemCommand::EntityPut {
+                    entity: ConfigEntity::Group,
+                    key: key.to_vec(),
+                    record: record.to_vec(),
+                },
+                SOURCE_UI as u8,
+            )
+            .unwrap();
+        let mut out = [0u8; GROUP_RECORD_LEN];
+        for _ in 0..50 {
+            if domain.entity_get(ENTITY_GROUP, &key, &mut out).is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(out, record);
+        domain
+            .post_system(
+                SystemCommand::EntityRemove {
+                    entity: ConfigEntity::Group,
+                    key: key.to_vec(),
+                },
+                SOURCE_UI as u8,
+            )
+            .unwrap();
+        for _ in 0..50 {
+            if domain.entity_get(ENTITY_GROUP, &key, &mut out) == Err(ha_domain::Error::NotFound) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            domain.entity_get(ENTITY_GROUP, &key, &mut out),
+            Err(ha_domain::Error::NotFound)
+        );
+    }
+
     #[test]
     fn settings_command_is_handled_by_service() {
         let domain = settings_domain();

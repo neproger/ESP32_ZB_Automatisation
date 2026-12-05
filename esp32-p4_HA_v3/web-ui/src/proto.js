@@ -1,4 +1,4 @@
-// Кадры протокола v3 (docs/services/WEB_PROTOCOL.md). Little-endian, заголовок 8 байт.
+// Кадры протокола v4 (canonical ha-model + системные COMMAND_*). Little-endian, заголовок 8 байт.
 //
 // Web — тупой транспорт canonical-модели: кадры несут canonical structs verbatim
 // (layout = ha_model, LE, fixed-width, reserved=0), а интерпретация живёт в браузере.
@@ -34,27 +34,25 @@ export const ENTITY = {
   GROUP_AUTOMATION: 18,
 }
 
-export const CMD = {
+// Системные ID из ha_model. 1–2 — transport controls, 3–13 — Domain commands.
+export const COMMAND = {
   SNAPSHOT: 1,
   SNAPSHOT_STATE: 2,
-  AUTOMATION_PUT: 4,
-  AUTOMATION_REMOVE: 5,
-  DISCOVERY: 8,
-  GROUP_PUT: 9,
-  GROUP_REMOVE: 10,
-  LOCATION_PUT: 13,
-  GROUP_ITEM_PUT: 16,
-  GROUP_ITEM_REMOVE: 17,
-  ENTITY_RENAME: 18,
-  PROPERTY_COMMAND: 19,
-  DEVICE_RENAME: 20,
-  LOGICAL_DEVICE_REMOVE: 21,
-  GROUP_AUTOMATION_PUT: 22,
-  GROUP_AUTOMATION_REMOVE: 23,
+  DISCOVERY: 3,
+  WIFI_SCAN: 4,
+  WIFI_CONNECT: 5,
+  PROPERTY: 6,
+  ENTITY_RENAME: 7,
+  SETTINGS: 8,
+  AUTOMATION_ENABLE: 9,
+  ENTITY_PUT: 10,
+  ENTITY_REMOVE: 11,
+  DEVICE_RENAME: 12,
+  DEVICE_REMOVE: 13,
 }
 
 export const HDR = 8
-export const VER = 3
+export const VER = 4
 
 // Размеры canonical форм (ключ+запись, verbatim layout ha_model) для bulk-файлов.
 // Зеркало canonical-форм (ключ+запись). Источник истины — ha_model; размеры там
@@ -98,7 +96,7 @@ export function parseSnapshot(buffer) {
 }
 
 export function snapshotState() {
-  return encodeCommand(CMD.SNAPSHOT_STATE)
+  return encodeCommand(COMMAND.SNAPSHOT_STATE)
 }
 
 export function decodeFrame(buf) {
@@ -158,7 +156,7 @@ export function propertyCommand({ entity, property, action, value }) {
     dv.setFloat32(20, Number(value.xy.x) || 0, true)
     dv.setFloat32(24, Number(value.xy.y) || 0, true)
   }
-  return encodeCommand(CMD.PROPERTY_COMMAND, out)
+  return encodeCommand(COMMAND.PROPERTY, out)
 }
 
 // ha_entity_rename_t (40): entity u64@0, name[32]@8.
@@ -166,7 +164,7 @@ export function entityRename(entityId, name) {
   const out = new Uint8Array(40)
   new DataView(out.buffer).setBigUint64(0, BigInt(entityId), true)
   putText(out, 8, name, 32)
-  return encodeCommand(CMD.ENTITY_RENAME, out)
+  return encodeCommand(COMMAND.ENTITY_RENAME, out)
 }
 
 // DEVICE_RENAME: ha_device_id_t + char name[32].
@@ -174,78 +172,97 @@ export function deviceRename(deviceId, name) {
   const out = new Uint8Array(40)
   new DataView(out.buffer).setBigUint64(0, BigInt(deviceId), true)
   putText(out, 8, name, 32)
-  return encodeCommand(CMD.DEVICE_RENAME, out)
+  return encodeCommand(COMMAND.DEVICE_RENAME, out)
 }
 
 // LOGICAL_DEVICE_REMOVE: ha_device_id_t.
 export function deviceRemove(deviceId) {
   const out = new Uint8Array(8)
   new DataView(out.buffer).setBigUint64(0, BigInt(deviceId), true)
-  return encodeCommand(CMD.LOGICAL_DEVICE_REMOVE, out)
+  return encodeCommand(COMMAND.DEVICE_REMOVE, out)
+}
+
+function u64Key(id) {
+  const out = new Uint8Array(8)
+  new DataView(out.buffer).setBigUint64(0, BigInt(id), true)
+  return out
+}
+
+// Generic config mutation: args = u32 entity + key + record.
+function entityPut(entityType, key, record) {
+  const out = new Uint8Array(4 + key.length + record.length)
+  new DataView(out.buffer).setUint32(0, entityType, true)
+  out.set(key, 4)
+  out.set(record, 4 + key.length)
+  return encodeCommand(COMMAND.ENTITY_PUT, out)
+}
+
+// Generic config removal: args = u32 entity + key.
+function entityRemove(entityType, key) {
+  const out = new Uint8Array(4 + key.length)
+  new DataView(out.buffer).setUint32(0, entityType, true)
+  out.set(key, 4)
+  return encodeCommand(COMMAND.ENTITY_REMOVE, out)
 }
 
 export function snapshot() {
-  return encodeCommand(CMD.SNAPSHOT)
+  return encodeCommand(COMMAND.SNAPSHOT)
 }
 
 // DISCOVERY args = u8 seconds (0 — стоп). Транспорт решает adapter.
 export function startDiscovery(seconds = 180) {
-  return encodeCommand(CMD.DISCOVERY, new Uint8Array([Math.max(0, Math.min(255, seconds))]))
+  return encodeCommand(COMMAND.DISCOVERY, new Uint8Array([Math.max(0, Math.min(255, seconds))]))
 }
 
-// GROUP_PUT: ha_group_key_t + ha_group_record_t (8+32).
+// GROUP: ha_group_key_t + ha_group_record_t (8+32).
 export function groupPut(id, title) {
-  const out = new Uint8Array(40)
-  new DataView(out.buffer).setBigUint64(0, BigInt(id), true)
-  putText(out, 8, title, 32)
-  return encodeCommand(CMD.GROUP_PUT, out)
+  const record = new Uint8Array(32)
+  putText(record, 0, title, 32)
+  return entityPut(ENTITY.GROUP, u64Key(id), record)
 }
 
-// GROUP_REMOVE: ha_group_key_t (8).
 export function groupRemove(id) {
-  const out = new Uint8Array(8)
-  new DataView(out.buffer).setBigUint64(0, BigInt(id), true)
-  return encodeCommand(CMD.GROUP_REMOVE, out)
+  return entityRemove(ENTITY.GROUP, u64Key(id))
 }
 
-// GROUP_ITEM_PUT (52) = ha_group_item_key_t (16) + ha_group_item_record_t (36):
-//   group_id u64@0, entity u64@8; order u16@16, reserved[2]@18, title[32]@20.
+// GROUP_ITEM: key (16) = group_id + entity; record (36) = order + title.
 export function groupItemPut(groupId, item) {
-  const out = new Uint8Array(52)
-  const dv = new DataView(out.buffer)
-  dv.setBigUint64(0, BigInt(groupId), true)
-  dv.setBigUint64(8, BigInt(item.entity), true)
-  dv.setUint16(16, Number(item.order) || 0, true)
-  putText(out, 20, item.title, 32)
-  return encodeCommand(CMD.GROUP_ITEM_PUT, out)
+  const key = new Uint8Array(16)
+  const keyView = new DataView(key.buffer)
+  keyView.setBigUint64(0, BigInt(groupId), true)
+  keyView.setBigUint64(8, BigInt(item.entity), true)
+  const record = new Uint8Array(36)
+  new DataView(record.buffer).setUint16(0, Number(item.order) || 0, true)
+  putText(record, 4, item.title, 32)
+  return entityPut(ENTITY.GROUP_ITEM, key, record)
 }
 
-// GROUP_ITEM_REMOVE: ha_group_item_key_t (16): group_id u64@0, entity u64@8.
 export function groupItemRemove(groupId, entity) {
-  const out = new Uint8Array(16)
-  const dv = new DataView(out.buffer)
+  const key = new Uint8Array(16)
+  const dv = new DataView(key.buffer)
   dv.setBigUint64(0, BigInt(groupId), true)
   dv.setBigUint64(8, BigInt(entity), true)
-  return encodeCommand(CMD.GROUP_ITEM_REMOVE, out)
+  return entityRemove(ENTITY.GROUP_ITEM, key)
 }
 
-// GROUP_AUTOMATION_PUT/REMOVE: ключ (group_id, automation_id), запись — общий item-record.
+// GROUP_AUTOMATION: key (16) = group_id + automation_id; record (36).
 export function groupAutomationPut(groupId, item) {
-  const out = new Uint8Array(52)
-  const dv = new DataView(out.buffer)
-  dv.setBigUint64(0, BigInt(groupId), true)
-  dv.setBigUint64(8, BigInt(item.automationId), true)
-  dv.setUint16(16, Number(item.order) || 0, true)
-  putText(out, 20, item.title, 32)
-  return encodeCommand(CMD.GROUP_AUTOMATION_PUT, out)
+  const key = new Uint8Array(16)
+  const keyView = new DataView(key.buffer)
+  keyView.setBigUint64(0, BigInt(groupId), true)
+  keyView.setBigUint64(8, BigInt(item.automationId), true)
+  const record = new Uint8Array(36)
+  new DataView(record.buffer).setUint16(0, Number(item.order) || 0, true)
+  putText(record, 4, item.title, 32)
+  return entityPut(ENTITY.GROUP_AUTOMATION, key, record)
 }
 
 export function groupAutomationRemove(groupId, automationId) {
-  const out = new Uint8Array(16)
-  const dv = new DataView(out.buffer)
+  const key = new Uint8Array(16)
+  const dv = new DataView(key.buffer)
   dv.setBigUint64(0, BigInt(groupId), true)
   dv.setBigUint64(8, BigInt(automationId), true)
-  return encodeCommand(CMD.GROUP_AUTOMATION_REMOVE, out)
+  return entityRemove(ENTITY.GROUP_AUTOMATION, key)
 }
 
 // ha_location_record_t (60): latitude f32@0, longitude f32@4, tz_offset_min i16@8,
@@ -264,19 +281,13 @@ export function encodeLocationRecord(r) {
   return out
 }
 
-// LOCATION_PUT: ha_device_id_t + ha_location_record_t (8+60).
+// LOCATION: ha_device_id_t + ha_location_record_t (8+60).
 export function locationPut(uid, r) {
-  const out = new Uint8Array(68)
-  new DataView(out.buffer).setBigUint64(0, BigInt(uid), true)
-  out.set(encodeLocationRecord(r), 8)
-  return encodeCommand(CMD.LOCATION_PUT, out)
+  return entityPut(ENTITY.LOCATION, u64Key(uid), encodeLocationRecord(r))
 }
 
-// AUTOMATION_REMOVE: ha_automation_key_t (8).
 export function automationRemove(id) {
-  const out = new Uint8Array(8)
-  new DataView(out.buffer).setBigUint64(0, BigInt(id), true)
-  return encodeCommand(CMD.AUTOMATION_REMOVE, out)
+  return entityRemove(ENTITY.AUTOMATION, u64Key(id))
 }
 
 // ha_rule_t (456) — плоский POD (offsetof-инварианты ha_rule.h):
@@ -369,11 +380,9 @@ function encodeRule(dv, base, rule) {
   new Uint8Array(dv.buffer, dv.byteOffset + base + RULE_OFF_NAME, name.length).set(name)
 }
 
-// AUTOMATION_PUT: ha_automation_key_t + ha_rule_t (8+456).
+// AUTOMATION: ha_automation_key_t + ha_rule_t (8+456).
 export function automationPut(id, rule) {
-  const out = new Uint8Array(8 + RULE_SIZE)
-  const dv = new DataView(out.buffer)
-  dv.setBigUint64(0, BigInt(id), true)
-  encodeRule(dv, 8, rule)
-  return encodeCommand(CMD.AUTOMATION_PUT, out)
+  const record = new Uint8Array(RULE_SIZE)
+  encodeRule(new DataView(record.buffer), 0, rule)
+  return entityPut(ENTITY.AUTOMATION, u64Key(id), record)
 }

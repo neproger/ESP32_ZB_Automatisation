@@ -11,12 +11,12 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use esp_idf_svc::sys::*;
-use ha_domain::canonical::{ActionId, CommandValue, EntityId, PropertyId};
+use ha_domain::canonical::{SystemCommand, SOURCE_UI};
 use ha_domain::{DomainHandle, Fact, FactKind, Filter};
 
 mod session;
 mod snapshot;
-use ha_web::{command, control, write_frame, Actions};
+use ha_web::{control, write_frame};
 use session::{broadcast_one, close_client, enqueue_snapshot_frame};
 use snapshot::*;
 
@@ -42,7 +42,6 @@ struct Client {
 static CLIENTS: Mutex<Vec<Client>> = Mutex::new(Vec::new());
 static SERVER: Mutex<Option<usize>> = Mutex::new(None);
 static MODEL_DOMAIN: Mutex<Option<DomainHandle>> = Mutex::new(None);
-static ACTIONS: Mutex<Option<&'static dyn Actions>> = Mutex::new(None);
 static ASSETS: Mutex<Option<Assets>> = Mutex::new(None);
 struct Assets {
     index: Vec<u8>,
@@ -50,50 +49,18 @@ struct Assets {
     css: Vec<u8>,
 }
 
-static ACTION_TX: Mutex<Option<SyncSender<ActionRequest>>> = Mutex::new(None);
 static SNAPSHOT_TX: Mutex<Option<SyncSender<SnapshotRequest>>> = Mutex::new(None);
-
-enum ActionRequest {
-    Command {
-        entity: EntityId,
-        property: PropertyId,
-        action: ActionId,
-        value: CommandValue,
-    },
-    Upsert {
-        entity: u32,
-        key: Vec<u8>,
-        record: Vec<u8>,
-    },
-    Remove {
-        entity: u32,
-        key: Vec<u8>,
-    },
-    RenameEntity {
-        entity: EntityId,
-        name: String,
-    },
-    RenameDevice {
-        device: u64,
-        name: String,
-    },
-    RemoveDevice {
-        device: u64,
-    },
-    OpenNetwork(u8),
-}
 
 struct SnapshotRequest {
     fd: i32,
     state_only: bool,
 }
 
-fn actions() -> Option<&'static dyn Actions> {
-    *ACTIONS.lock().unwrap()
+fn domain() -> Option<DomainHandle> {
+    MODEL_DOMAIN.lock().unwrap().clone()
 }
 
-pub fn start(domain: DomainHandle, actions: &'static dyn Actions) -> bool {
-    *ACTIONS.lock().unwrap() = Some(actions);
+pub fn start(domain: DomainHandle) -> bool {
     // `/model.bin` is rebuilt from Domain on demand, so the handler needs a handle.
     *MODEL_DOMAIN.lock().unwrap() = Some(domain.clone());
     *ASSETS.lock().unwrap() = Some(Assets {
@@ -101,13 +68,6 @@ pub fn start(domain: DomainHandle, actions: &'static dyn Actions) -> bool {
         js: APP_JS.to_vec(),
         css: APP_CSS.to_vec(),
     });
-    let (action_tx, action_rx) = sync_channel(16);
-    *ACTION_TX.lock().unwrap() = Some(action_tx);
-    std::thread::Builder::new()
-        .name("web-actions".into())
-        .stack_size(8192)
-        .spawn(move || action_worker(action_rx))
-        .expect("web action worker");
     let mut config: httpd_config_t = unsafe { std::mem::zeroed() };
     config.server_port = 80;
     config.ctrl_port = 32768;
@@ -167,75 +127,6 @@ pub fn start(domain: DomainHandle, actions: &'static dyn Actions) -> bool {
         unsafe { heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) }
     );
     ok
-}
-
-fn action_worker(receiver: Receiver<ActionRequest>) {
-    loop {
-        let Ok(request) = receiver.recv() else {
-            return;
-        };
-        let Some(actions) = actions() else {
-            continue;
-        };
-        match request {
-            ActionRequest::Command {
-                entity,
-                property,
-                action,
-                value,
-            } => {
-                if let Err(error) = actions.command(entity, property, action, value) {
-                    log::warn!("web action command failed: {error:?}");
-                }
-            }
-            ActionRequest::Upsert {
-                entity,
-                key,
-                record,
-            } => {
-                if let Err(error) = actions.upsert(entity, key, record) {
-                    log::warn!("web action upsert failed: {error:?}");
-                }
-            }
-            ActionRequest::Remove { entity, key } => {
-                if let Err(error) = actions.remove(entity, key) {
-                    log::warn!("web action remove failed: {error:?}");
-                }
-            }
-            ActionRequest::RenameEntity { entity, name } => {
-                if let Err(error) = actions.rename_entity(entity, name) {
-                    log::warn!("web action entity rename failed: {error:?}");
-                }
-            }
-            ActionRequest::RenameDevice { device, name } => {
-                if let Err(error) = actions.rename_device(device, name) {
-                    log::warn!("web action device rename failed: {error:?}");
-                }
-            }
-            ActionRequest::RemoveDevice { device } => {
-                if let Err(error) = actions.remove_device(device) {
-                    log::warn!("web action device remove failed: {error:?}");
-                }
-            }
-            ActionRequest::OpenNetwork(seconds) => {
-                let result = actions.open_network(seconds);
-                if result != 0 {
-                    log::warn!("web action open network failed ({result})");
-                }
-            }
-        }
-    }
-}
-
-fn enqueue_action(request: ActionRequest) {
-    let guard = ACTION_TX.lock().unwrap();
-    let Some(sender) = guard.as_ref() else {
-        log::warn!("web action queue unavailable");
-        return;
-    };
-    if sender.try_send(request).is_err() {
-        log::warn!("web action queue full");
-    }
 }
 
 fn request_snapshot(fd: i32, state_only: bool) -> bool {
@@ -466,141 +357,33 @@ unsafe extern "C" fn ws_handler(req: *mut httpd_req_t) -> esp_err_t {
         return ESP_OK;
     }
     let len = frame.len.min(buf.len());
-    if len < 9 || buf[1] != control::COMMAND {
+    if len < 9 || buf[1] != control::COMMAND || buf[0] != ha_web::VER {
         return ESP_OK;
     }
-    match buf[8] {
-        command::SNAPSHOT | command::SNAPSHOT_STATE => {
-            // The web task registers the client atomically with the snapshot so
-            // no delta can fall between registration and the snapshot read.
-            let fd = httpd_req_to_sockfd(req);
-            let state_only = buf[8] == command::SNAPSHOT_STATE;
-            if !request_snapshot(fd, state_only) {
-                log::warn!("ws snapshot queue full, closing {fd}");
-                close_client(fd);
-            }
+    if buf[8] == control::SNAPSHOT || buf[8] == control::SNAPSHOT_STATE {
+        // The web task registers the client atomically with the snapshot so
+        // no delta can fall between registration and the snapshot read.
+        let fd = httpd_req_to_sockfd(req);
+        let state_only = buf[8] == control::SNAPSHOT_STATE;
+        if !request_snapshot(fd, state_only) {
+            log::warn!("ws snapshot queue full, closing {fd}");
+            close_client(fd);
         }
-        command::PROPERTY_COMMAND => property_command(&buf[9..len]),
-        command::GROUP_PUT => handle_upsert(
-            ha_web::entity::GROUP,
-            ha_domain::canonical::GROUP_KEY_LEN,
-            &buf[9..len],
-        ),
-        command::GROUP_REMOVE => handle_remove(
-            ha_web::entity::GROUP,
-            ha_domain::canonical::GROUP_KEY_LEN,
-            &buf[9..len],
-        ),
-        command::LOCATION_PUT => handle_upsert(
-            ha_web::entity::LOCATION,
-            ha_domain::canonical::LOCATION_KEY_LEN,
-            &buf[9..len],
-        ),
-        command::GROUP_ITEM_PUT => handle_upsert(
-            ha_web::entity::GROUP_ITEM,
-            ha_domain::canonical::GROUP_ITEM_KEY_LEN,
-            &buf[9..len],
-        ),
-        command::GROUP_ITEM_REMOVE => handle_remove(
-            ha_web::entity::GROUP_ITEM,
-            ha_domain::canonical::GROUP_ITEM_KEY_LEN,
-            &buf[9..len],
-        ),
-        command::GROUP_AUTOMATION_PUT => handle_upsert(
-            ha_web::entity::GROUP_AUTOMATION,
-            ha_domain::canonical::GROUP_ITEM_KEY_LEN,
-            &buf[9..len],
-        ),
-        command::GROUP_AUTOMATION_REMOVE => handle_remove(
-            ha_web::entity::GROUP_AUTOMATION,
-            ha_domain::canonical::GROUP_ITEM_KEY_LEN,
-            &buf[9..len],
-        ),
-        command::AUTOMATION_PUT => handle_upsert(
-            ha_web::entity::AUTOMATION,
-            ha_domain::canonical::GROUP_KEY_LEN,
-            &buf[9..len],
-        ),
-        command::AUTOMATION_REMOVE => handle_remove(
-            ha_web::entity::AUTOMATION,
-            ha_domain::canonical::GROUP_KEY_LEN,
-            &buf[9..len],
-        ),
-        command::ENTITY_RENAME => handle_entity_rename(&buf[9..len]),
-        command::DEVICE_RENAME => handle_device_rename(&buf[9..len]),
-        command::LOGICAL_DEVICE_REMOVE => handle_device_remove(&buf[9..len]),
-        command::DISCOVERY => {
-            if len == 10 {
-                let seconds = buf[9];
-                enqueue_action(ActionRequest::OpenNetwork(seconds));
-                log::info!("ws: network open for {seconds}s queued");
-            }
-        }
-        _ => {}
+        return ESP_OK;
+    }
+
+    let Some(command) = SystemCommand::decode(u32::from(buf[8]), &buf[9..len]) else {
+        log::warn!("ws: bad command {} len={}", buf[8], len - 9);
+        return ESP_OK;
+    };
+    let Some(domain) = domain() else {
+        log::warn!("ws: domain unavailable");
+        return ESP_OK;
+    };
+    if let Err(error) = domain.post_system(command, SOURCE_UI as u8) {
+        log::warn!("ws: command {} rejected: {error:?}", buf[8]);
     }
     ESP_OK
-}
-
-/// `ha_property_command_t` (32 bytes): entity u64@0, property i32@8, action u8@12,
-/// kind i32@16, scalar/xy @20/@24.
-fn property_command(payload: &[u8]) {
-    let Some(command) = ha_web::parse_property_command(payload) else {
-        return;
-    };
-    enqueue_action(ActionRequest::Command {
-        entity: command.entity,
-        property: command.property,
-        action: u32::from(command.action),
-        value: command.value,
-    });
-}
-
-fn handle_upsert(entity: u8, key_len: usize, payload: &[u8]) {
-    let Some((key, record)) = ha_web::parse_key_record(payload, key_len) else {
-        return;
-    };
-    let Some(schema) = ha_web::schema(entity) else {
-        return;
-    };
-    if record.len() != schema.record_size {
-        return;
-    }
-    enqueue_action(ActionRequest::Upsert {
-        entity: u32::from(entity),
-        key,
-        record,
-    });
-}
-
-fn handle_remove(entity: u8, key_len: usize, payload: &[u8]) {
-    let Some(key) = ha_web::parse_key(payload, key_len) else {
-        return;
-    };
-    enqueue_action(ActionRequest::Remove {
-        entity: u32::from(entity),
-        key,
-    });
-}
-
-fn handle_entity_rename(payload: &[u8]) {
-    let Some((entity, name)) = ha_web::parse_rename(payload) else {
-        return;
-    };
-    enqueue_action(ActionRequest::RenameEntity { entity, name });
-}
-
-fn handle_device_rename(payload: &[u8]) {
-    let Some((device, name)) = ha_web::parse_rename(payload) else {
-        return;
-    };
-    enqueue_action(ActionRequest::RenameDevice { device, name });
-}
-
-fn handle_device_remove(payload: &[u8]) {
-    let Some(device) = ha_web::parse_device_id(payload) else {
-        return;
-    };
-    enqueue_action(ActionRequest::RemoveDevice { device });
 }
 
 fn ws_frame(bytes: &[u8]) -> httpd_ws_frame_t {

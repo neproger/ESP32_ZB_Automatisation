@@ -21,13 +21,13 @@ opt-level = "s"
 log = "0.4"
 ha-domain = { path = "../ha-domain" }
 ha-config = { path = "../ha-config" }
+ha-device = { path = "../ha-device" }
 ha-automation = { path = "../ha-automation" }
 ha-wifi = { path = "../ha-wifi" }
 ha-system = { path = "../ha-system" }
 ha-schema = { path = "../ha-schema" }
 ha-platform = { path = "../ha-platform" }
 ha-web-service = { path = "../ha-web-service" }
-ha-web-actions = { path = "../ha-web-actions" }
 ha-display = { path = "../ha-display" }
 ha-zigbee-service = { path = "../ha-zigbee-service" }
 esp-idf-svc = { version = "0.53", features = ["alloc", "critical-section", "embassy-time-driver", "embassy-sync"] }

@@ -8,7 +8,7 @@ use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use ha_domain::canonical::{
-    StateKey, AUTOMATION_RECORD_LEN, COMMAND_AUTOMATION_ENABLE, COMMAND_PROPERTY,
+    StateKey, SystemCommand, AUTOMATION_RECORD_LEN, COMMAND_AUTOMATION_ENABLE,
     ENTITY_AUTOMATION, ENTITY_ENTITY, ENTITY_PROPERTY_STATE, ENTITY_SYSTEM, EVENT_MINUTE_TICK,
     PROPERTY_SYSTEM_MINUTES_OF_DAY, PROPERTY_SYSTEM_WEEKDAY_MASK, SOURCE_AUTOMATION, SOURCE_UI,
     STATE_KEY_LEN, STATE_RECORD_LEN,
@@ -74,12 +74,7 @@ fn current_state(domain: &DomainHandle, entity: u64, property: u32) -> Option<f6
 }
 
 fn emit(domain: &DomainHandle, command: ha_domain::canonical::CanonicalCommand) {
-    let bytes = command.encode();
-    let meta = ha_domain::FactMeta {
-        source: SOURCE_AUTOMATION as u8,
-        value: ha_domain::Value::enum_(command.action),
-    };
-    match domain.post(COMMAND_PROPERTY, &bytes, None, meta) {
+    match domain.post_system(SystemCommand::Property(command), SOURCE_AUTOMATION as u8) {
         Ok(()) => log::info!(
             "automation: command posted entity={:016x} property={} action={}",
             command.entity,
@@ -244,6 +239,7 @@ mod tests {
 
     use ha_domain::canonical::{
         CanonicalCommand, RuleAction, RuleCommandValue, RuleCompare, RuleCondition, RuleRecord,
+        COMMAND_PROPERTY,
         RuleRef, RuleTrigger, StateRecord, ACTION_ON, ENTITY_ID_SOURCE, PROPERTY_POWER,
         RULE_RECORD_LEN, SOURCE_SYSTEM, STATE_KEY_LEN,
     };

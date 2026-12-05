@@ -82,12 +82,11 @@ app_main ──────────── собирает всё
 | `Zigbee adapter` | физический протокол | EUI64, endpoints, clusters, interview, bindings, ZCL, radio, private registry, commands, capability drain | Web, Display, Automation, Domain semantics |
 | `Automation` | сервис правил | правила, RAM-индекс, задача/inbox | Zigbee, Web, Display |
 | `Web` | транспорт canonical-модели | HTTP/WS, snapshot/delta, per-client delivery, своя задача/inbox | state ownership, Zigbee |
-| `ha-web-actions` | inbound web adapter | `ha_web::Actions` → Domain/config/Device; discovery через Domain | Zigbee/radio, transport assertions |
 | `Display` | LVGL client | экраны, виджеты, Domain subscription, LVGL-таймер 20 мс (как V2), без отдельного потока | mstore, Zigbee |
 | `System` | системный сервис | SNTP, GeoIP, погода; canonical state/event | Zigbee, Web, Display |
 | `Wi-Fi` | владелец радио | scan/connect, Wi-Fi Domain-сущности, регистрирует свои команды | Zigbee, Web, Display |
 | `ha-platform` | ESP bootstrap | netif/event loop, monotonic clock, P4 lock probe | Domain semantics, бизнес-логику |
-| `app_main` | composition root | `ha-schema::register`, Domain init/restore, запуск сервисов, `WebActions` | бизнес-логику, projections, правила, runtime/intake, C-обвязку |
+| `app_main` | composition root | `ha-schema::register`, Domain init/restore, запуск сервисов | бизнес-логику, projections, правила, runtime/intake, C-обвязку |
 
 `Device service` — отдельный нейтральный слой V2, не часть Zigbee adapter. Он не знает
 EUI64/ZCL; adapter регистрирует в нём remover для своего source. Если в V3 сначала
@@ -98,11 +97,10 @@ EUI64/ZCL; adapter регистрирует в нём remover для своег�
 
 - `ha-display` сам подписывается на Domain и ставит LVGL-таймер; отдельной
   display-задачи нет.
-- `ha-web-service` сам подписывается и держит `web-client`/`web-actions`;
-  HTTP/WS handlers только парсят и кладут запросы в bounded-очереди,
-  `/model.bin` и snapshot-очередь строятся из Domain без Web-кэша; `drain`/`flush`
-  приватны. Сервер стартует после Wi-Fi IP. `ha-web-actions` реализует
-  `ha_web::Actions` (trait живёт в ha-web, adapter не зависит от сервиса).
+- `ha-web-service` сам подписывается и держит `web-client`; HTTP/WS handlers
+  только парсят кадры и постят общие `COMMAND_*` в Domain, `/model.bin` и
+  snapshot-очередь строятся из Domain без Web-кэша; `drain`/`flush` приватны.
+  Сервер стартует после Wi-Fi IP. `ha-web` — только framing/codec.
 - `ha-display` зависит только от Domain/ha-model; включение автоматизации и
   Wi-Fi connect кодируются canonical-хелперами, а не сервисами.
 - `ha-zigbee-service` держит interviewer/commands/capabilities, C radio
@@ -111,7 +109,8 @@ EUI64/ZCL; adapter регистрирует в нём remover для своег�
 - `ha-config`/`ha-device` владеют seed/CRUD/rename/removal.
 - `ha-schema` владеет Domain-таблицами, `ha-platform` — ESP bootstrap.
 - `ha-app/src` содержит только `main.rs`; `runtime`/`intake`/`web_actions`/
-  `platform`/`domain_tables` удалены или вынесены.
+  `platform`/`domain_tables` удалены или вынесены. `ha-web-actions` удалён:
+  Web и Display постят одни `COMMAND_*` в Domain.
 
 ## 3. Разрешённые зависимости
 
@@ -130,8 +129,8 @@ app_main ─────────► все слои
 
 - `mstore`/`micro-db` видны только Domain.
 - `ha-model` не зависит от Domain и не является runtime-посредником.
-- Domain не включает `ha-model` и не знает конкретные record types; descriptors
-  приходят из bootstrap.
+- Domain использует value-vocabulary (`Value`/`ValueType`) из `ha-model`, но
+  не знает конкретные record types; descriptors приходят из bootstrap.
 - Adapter зависит от Domain и `ha-model`; обратной зависимости нет.
 - Сервисы не зависят друг от друга и не видят adapter.
 - Web/Display не являются source of truth.
@@ -197,8 +196,8 @@ subscriber task:
 
 `app_main` не является dispatcher'ом и не вызывает subscriber drain-функции.
 Он только собирает систему, запускает задачи и завершает bootstrap.
-В V3 `main.rs` также не регистрирует команды: это делают Zigbee/Wi-Fi
-сервисы; web Actions ходят в Domain/config/Device напрямую.
+В V3 `main.rs` также не регистрирует команды: это делают Zigbee/Wi-Fi/
+config/Device/Automation; Web и Display постят одни `COMMAND_*` в Domain.
 
 ## 5. Domain API
 
@@ -347,7 +346,7 @@ Display:
 - snapshot/delta canonical records;
 - per-client bounded TX queue;
 - медленный клиент убивается, Domain не блокируется;
-- команды/CRUD → Domain/Device service;
+- команды/CRUD → Domain `COMMAND_*`; config/Device исполняют их в своих задачах;
 - настройки display приходят как `COMMAND_SETTINGS`; запись `SettingsRecord`
   делает config-service;
 - не source of truth.

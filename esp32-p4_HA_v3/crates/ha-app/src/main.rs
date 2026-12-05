@@ -54,6 +54,9 @@ fn main() {
     if let Err(error) = ha_config::start(domain.clone()) {
         log::error!("config: start failed: {error}");
     }
+    if let Err(error) = ha_device::start(domain.clone()) {
+        log::error!("device: start failed: {error}");
+    }
     zigbee_service::start(domain.clone());
     ha_wifi::start(domain.clone());
     let web_domain = domain.clone();
@@ -64,8 +67,7 @@ fn main() {
             if !ha_wifi::wait_connected(std::time::Duration::from_secs(60)) {
                 log::warn!("web: Wi-Fi not connected; starting anyway");
             }
-            let actions = ha_web_actions::WebActions::new(web_domain.clone());
-            if !ha_web_service::start(web_domain, actions) {
+            if !ha_web_service::start(web_domain) {
                 log::error!("web server not started");
             }
         })

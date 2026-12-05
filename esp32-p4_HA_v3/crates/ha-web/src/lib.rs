@@ -1,14 +1,12 @@
 #![forbid(unsafe_code)]
 
-//! Binary web protocol, v3 canonical frames (V2 `WEB_PROTOCOL.md`).
+//! Binary web protocol, v4 canonical frames (V2 wire + system command IDs).
 //!
 //! The transport only frames bytes: `ver/type/len/seq/flags` plus a canonical
 //! payload. Interpretation stays in the browser, so no DTOs exist here either.
 //! `seq` belongs to a client session and is assigned by the sender.
 
-use ha_domain::canonical::{ActionId, CommandValue, EntityId, PropertyId};
-
-pub const VER: u8 = 3;
+pub const VER: u8 = 4;
 
 /// Control frame types (outside the `ha_entity_t` range).
 pub mod control {
@@ -18,6 +16,9 @@ pub mod control {
     pub const REMOVE: u8 = 0x03;
     pub const EVENT: u8 = 0xE0;
     pub const COMMAND: u8 = 0x20;
+    /// Browser -> server transport controls; not Domain commands.
+    pub const SNAPSHOT: u8 = 1;
+    pub const SNAPSHOT_STATE: u8 = 2;
 }
 
 /// Entity frame types; values are the V2 canonical ABI and must not change.
@@ -132,113 +133,7 @@ pub fn is_web_visible(entity: u8) -> bool {
     schema(entity).is_some()
 }
 
-/// Browser -> device command ids implemented by the firmware.
-pub mod command {
-    pub const SNAPSHOT: u8 = 1;
-    pub const SNAPSHOT_STATE: u8 = 2;
-    pub const AUTOMATION_PUT: u8 = 4;
-    pub const AUTOMATION_REMOVE: u8 = 5;
-    pub const DISCOVERY: u8 = 8;
-    pub const GROUP_PUT: u8 = 9;
-    pub const GROUP_REMOVE: u8 = 10;
-    pub const LOCATION_PUT: u8 = 13;
-    pub const GROUP_ITEM_PUT: u8 = 16;
-    pub const GROUP_ITEM_REMOVE: u8 = 17;
-    pub const ENTITY_RENAME: u8 = 18;
-    pub const PROPERTY_COMMAND: u8 = 19;
-    pub const DEVICE_RENAME: u8 = 20;
-    pub const LOGICAL_DEVICE_REMOVE: u8 = 21;
-    pub const GROUP_AUTOMATION_PUT: u8 = 22;
-    pub const GROUP_AUTOMATION_REMOVE: u8 = 23;
-}
-
 pub const HEADER_LEN: usize = 8;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PropertyCommand {
-    pub entity: u64,
-    pub property: u32,
-    pub action: u8,
-    pub value: ha_domain::canonical::CommandValue,
-}
-
-/// `ha_property_command_t` (32 bytes) as sent by the browser:
-/// entity u64@0, property u32@8, action u8@12, value kind u32@16,
-/// scalar kind u32@20, value/xy @24.
-pub fn parse_property_command(payload: &[u8]) -> Option<PropertyCommand> {
-    use ha_domain::canonical::CommandValue;
-    use ha_domain::Value;
-
-    if payload.len() != 32 {
-        return None;
-    }
-    let entity = u64::from_le_bytes(payload[0..8].try_into().ok()?);
-    let property = u32::from_le_bytes(payload[8..12].try_into().ok()?);
-    let action = payload[12];
-    let kind = u32::from_le_bytes(payload[16..20].try_into().ok()?);
-    let value = match kind {
-        1 => {
-            let scalar = u32::from_le_bytes(payload[20..24].try_into().ok()?);
-            let bytes: [u8; 4] = payload[24..28].try_into().ok()?;
-            let value = match scalar {
-                1 => Value::bool(u32::from_le_bytes(bytes) != 0),
-                2 => Value::i32(i32::from_le_bytes(bytes)),
-                3 => Value::u32(u32::from_le_bytes(bytes)),
-                4 => Value::f32(f32::from_le_bytes(bytes)),
-                5 => Value::enum_(u32::from_le_bytes(bytes)),
-                _ => return None,
-            };
-            CommandValue::Scalar(value)
-        }
-        2 => CommandValue::Xy {
-            x: f32::from_le_bytes(payload[20..24].try_into().ok()?),
-            y: f32::from_le_bytes(payload[24..28].try_into().ok()?),
-        },
-        0 => CommandValue::None,
-        _ => return None,
-    };
-    Some(PropertyCommand {
-        entity,
-        property,
-        action,
-        value,
-    })
-}
-
-/// `ha_entity_rename_t` / `ha_device_rename_t`: id u64@0, name[32]@8.
-pub fn parse_rename(payload: &[u8]) -> Option<(u64, String)> {
-    if payload.len() != 40 {
-        return None;
-    }
-    let id = u64::from_le_bytes(payload[0..8].try_into().ok()?);
-    let end = payload[8..40]
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(32);
-    let name = String::from_utf8_lossy(&payload[8..8 + end]).into_owned();
-    Some((id, name))
-}
-
-/// `ha_device_id_t` (8 bytes) used by LOGICAL_DEVICE_REMOVE.
-pub fn parse_device_id(payload: &[u8]) -> Option<u64> {
-    if payload.len() != 8 {
-        return None;
-    }
-    Some(u64::from_le_bytes(payload[0..8].try_into().ok()?))
-}
-
-/// Generic PUT: `[key][record]` with a known key length.
-pub fn parse_key_record(payload: &[u8], key_len: usize) -> Option<(Vec<u8>, Vec<u8>)> {
-    if payload.len() < key_len {
-        return None;
-    }
-    Some((payload[..key_len].to_vec(), payload[key_len..].to_vec()))
-}
-
-/// Generic REMOVE: exactly one canonical key.
-pub fn parse_key(payload: &[u8], key_len: usize) -> Option<Vec<u8>> {
-    (payload.len() == key_len).then(|| payload.to_vec())
-}
 
 /// Appends one frame to `out`; `seq` is per session.
 pub fn write_frame(out: &mut Vec<u8>, seq: u16, frame_type: u8, payload: &[u8]) {
@@ -249,24 +144,6 @@ pub fn write_frame(out: &mut Vec<u8>, seq: u16, frame_type: u8, payload: &[u8]) 
     out.extend_from_slice(&seq.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(payload);
-}
-
-/// Inbound application callbacks. The transport owns framing; the app owner
-/// decides how commands and CRUD reach Domain/config/Device.
-pub trait Actions: Send + Sync {
-    fn command(
-        &self,
-        entity: EntityId,
-        property: PropertyId,
-        action: ActionId,
-        value: CommandValue,
-    ) -> Result<(), ha_domain::Error>;
-    fn upsert(&self, entity: u32, key: Vec<u8>, record: Vec<u8>) -> Result<(), ha_domain::Error>;
-    fn remove(&self, entity: u32, key: Vec<u8>) -> Result<(), ha_domain::Error>;
-    fn rename_entity(&self, entity: EntityId, name: String) -> Result<(), ha_domain::Error>;
-    fn rename_device(&self, device: u64, name: String) -> Result<(), ha_domain::Error>;
-    fn remove_device(&self, device: u64) -> Result<(), ha_domain::Error>;
-    fn open_network(&self, seconds: u8) -> i32;
 }
 
 /// `u32 count` payload of SYNC_BEGIN / SYNC_END.
@@ -316,7 +193,7 @@ mod tests {
     fn header_is_little_endian_and_len_excludes_header() {
         let mut out = Vec::new();
         write_frame(&mut out, 7, control::SYNC_BEGIN, &sync_payload(1));
-        assert_eq!(&out[..8], &[3, 0x01, 4, 0, 7, 0, 0, 0]);
+        assert_eq!(&out[..8], &[4, 0x01, 4, 0, 7, 0, 0, 0]);
         assert_eq!(&out[8..], &[1, 0, 0, 0]);
         assert_eq!(out.len(), HEADER_LEN + 4);
     }
@@ -353,15 +230,6 @@ mod tests {
         let record = entity(1, "0123456789012345678901234567890123456789");
         assert_eq!(record[8 + 31], 0);
         assert_eq!(record.len(), 40);
-    }
-
-    fn command_bytes(entity: u64, property: u32, action: u8, kind: u32) -> [u8; 32] {
-        let mut out = [0u8; 32];
-        out[0..8].copy_from_slice(&entity.to_le_bytes());
-        out[8..12].copy_from_slice(&property.to_le_bytes());
-        out[12] = action;
-        out[16..20].copy_from_slice(&kind.to_le_bytes());
-        out
     }
 
     #[test]
@@ -417,61 +285,5 @@ mod tests {
             schema(entity::GROUP_AUTOMATION).unwrap().record_size,
             GROUP_ITEM_RECORD_LEN
         );
-    }
-    #[test]
-    fn property_command_reads_power_value_and_color() {
-        use ha_domain::canonical::CommandValue;
-        use ha_domain::Value;
-
-        let entity = 0x1122_3344_5566_7788;
-        let power = parse_property_command(&command_bytes(entity, 1, 1, 0)).unwrap();
-        assert_eq!(power.value, CommandValue::None);
-        assert_eq!(power.action, 1);
-
-        let mut brightness = command_bytes(entity, 2, 4, 1);
-        brightness[20..24].copy_from_slice(&4u32.to_le_bytes());
-        brightness[24..28].copy_from_slice(&50.0f32.to_le_bytes());
-        assert_eq!(
-            parse_property_command(&brightness).unwrap().value,
-            CommandValue::Scalar(Value::f32(50.0))
-        );
-
-        let mut color = command_bytes(entity, 22, 4, 2);
-        color[20..24].copy_from_slice(&0.25f32.to_le_bytes());
-        color[24..28].copy_from_slice(&0.5f32.to_le_bytes());
-        assert_eq!(
-            parse_property_command(&color).unwrap().value,
-            CommandValue::Xy { x: 0.25, y: 0.5 }
-        );
-
-        let mut boolean = command_bytes(entity, 1, 4, 1);
-        boolean[20..24].copy_from_slice(&1u32.to_le_bytes());
-        boolean[24..28].copy_from_slice(&1u32.to_le_bytes());
-        assert_eq!(
-            parse_property_command(&boolean).unwrap().value,
-            CommandValue::Scalar(Value::bool(true))
-        );
-        boolean[24..28].copy_from_slice(&0u32.to_le_bytes());
-        assert_eq!(
-            parse_property_command(&boolean).unwrap().value,
-            CommandValue::Scalar(Value::bool(false))
-        );
-
-        assert!(parse_property_command(&command_bytes(entity, 1, 1, 9)).is_none());
-        assert!(parse_property_command(&brightness[..31]).is_none());
-    }
-
-    #[test]
-    fn rename_and_device_id_follow_the_wire_layout() {
-        let mut payload = [0u8; 40];
-        payload[0..8].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
-        payload[8..12].copy_from_slice(b"Lamp");
-        assert_eq!(
-            parse_rename(&payload),
-            Some((0x1122_3344_5566_7788, "Lamp".to_string()))
-        );
-        assert_eq!(parse_device_id(&payload[..8]), Some(0x1122_3344_5566_7788));
-        assert!(parse_rename(&payload[..39]).is_none());
-        assert!(parse_device_id(&payload[..7]).is_none());
     }
 }

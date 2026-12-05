@@ -186,10 +186,11 @@ impl DomainHandle {
         use crate::canonical::{SystemCommand, ENTITY_ENTITY, ENTITY_LOGICAL_DEVICE};
 
         let args = command.encode().ok_or(Error::InvalidSize)?;
-        let meta = FactMeta {
-            source,
-            value: Value::NONE,
+        let value = match &command {
+            SystemCommand::Property(command) => Value::enum_(command.action),
+            _ => Value::NONE,
         };
+        let meta = FactMeta { source, value };
         match &command {
             SystemCommand::EntityPut { entity, key, .. } => self.post(
                 command.id(),

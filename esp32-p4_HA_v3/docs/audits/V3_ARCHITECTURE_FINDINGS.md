@@ -1,6 +1,6 @@
 # V3 — реестр архитектурных проблем
 
-> Статус: **17 open, F1 fixed (2026-12-05)**.
+> Статус: **15 open, F1/F9/F14 fixed (2026-12-05)**.
 > Аудит 2026-12-04; реестр обновляется по мере закрытия пунктов.
 > Это перечень проблем, а не план рефакторинга.
 > План исправлений и порядок шагов:
@@ -11,7 +11,7 @@
 ## 1. Сводка
 
 Всего 18 пунктов: **2 Must fix, 12 Should fix, 4 Nice to have**.
-Сейчас: **1 fixed, 17 open**.
+Сейчас: **3 fixed, 15 open**.
 
 | ID | Приоритет | Тип | Модуль | Кратко | Работа | Статус |
 |---|---|---|---|---|---|---|
@@ -23,12 +23,12 @@
 | F6 | Should fix | ABI/modularity | `ha-device`/`ha-model` | Device вручную разбирает canonical records | D1 | open |
 | F7 | Should fix | correctness | `ha-display` | Подписка идёт после initial read | C3 | open |
 | F8 | Should fix | ABI/test | `ha-web`/`web-ui` | Схема продублирована в Rust и JS | A2 | open |
-| F9 | Should fix | architecture/test | `ha-web-actions`/`ha-web` | Нет общей командной шины; Web-адаптер и отдельный `WEB_CMD` | A1 | open |
+| F9 | Should fix | architecture/test | `ha-web-actions`/`ha-web` | Нет общей командной шины; Web-адаптер и отдельный `WEB_CMD` | A1 | fixed |
 | F10 | Should fix | perf/doc | `ha-web-service` | `/model.bin` пересобирается на каждый запрос | E1 | open |
 | F11 | Should fix | memory/parity | `ha-domain` | Payload ring аллоцирует каждый payload | B3 | open |
 | F12 | Should fix | correctness | `ha-web-service` | Snapshot молча пропускает таблицу | E2 | open |
 | F13 | Should fix | test/guard | `ha-schema`/`ha-domain` | Нет проверки capacity vs лимит snapshot | D2 | open |
-| F14 | Should fix | contract/docs | `ha-domain` | Документ и Cargo расходятся по `ha-model` | B4 | open |
+| F14 | Should fix | contract/docs | `ha-domain` | Документ и Cargo расходятся по `ha-model` | B4 | fixed |
 | F15 | Nice to have | modularity | `ha-device` | Один файл на lifecycle и removal | F1 | open |
 | F16 | Nice to have | build/lean | `z2m-rs` | Монолит generated-кода | F2 | open |
 | F17 | Nice to have | perf | `ha-web-service` | Аллокации на каждый факт в Web | E3 | open |
@@ -140,6 +140,8 @@
 
 ### F9. `ha-web-actions` — лишний consumer-адаптер
 
+- **Статус:** fixed; crate/`Actions`/`WEB_CMD_*` удалены, Web/Display постят
+  общие `SystemCommand`/`COMMAND_*`.
 - **Где:** `crates/ha-web-actions/`, `crates/ha-web/src/lib.rs` (`Actions`),
   `crates/ha-app/src/main.rs`.
 - **Что не так:** Web Action переводится в Domain/config/Device через
@@ -202,6 +204,8 @@
 
 ### F14. Документ и Cargo расходятся по `ha-model`
 
+- **Статус:** fixed; `V3_LAYERS` разрешает Domain использовать
+  `Value/ValueType`, но не record types.
 - **Где:** `crates/ha-domain/Cargo.toml:11`,
   `crates/ha-domain/src/fact.rs:3`,
   `docs/architecture/V3_LAYERS.md:130`.

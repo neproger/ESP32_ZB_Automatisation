@@ -1,6 +1,8 @@
 # V3 — аудит команд и единый протокол
 
-> Статус: **Domain protocol layer добавлен; Web/Display ещё не переподключены**.
+> Статус: **внедрён для Domain/Web/Display**. Web использует `VER=4` и
+> системные `COMMAND_*`; `ha-web-actions`/`Actions`/`WEB_CMD_*` удалены.
+> Генерация JS-констант остаётся отдельной задачей (F8/A2).
 > Дата: 2026-12-05.
 > Связанные документы:
 > [V3_UNIFIED_PROTOCOL_CLEANUP.md](V3_UNIFIED_PROTOCOL_CLEANUP.md),
@@ -43,7 +45,7 @@ control не обязан быть командой Domain.
 `ha-config` (8), `ha-automation` (9). Команды 7, 10–13 пока не имеют
 executor'ов.
 
-### 2.2. Web-команды (`ha-web`, отдельный namespace)
+### 2.2. Web-команды до миграции (`ha-web`, отдельный namespace)
 
 | Web ID | Constant | Что делает сейчас | Кому соответствует в системе |
 |---:|---|---|---|
@@ -211,19 +213,18 @@ executor'ов.
    `register_command_with_source`.
 3. **Geometry** — сделано внутри `ConfigEntity::geometry`; тесты
    roundtrip/размеров есть.
-4. **Executors** — `ha-config` (8, 10, 11), `ha-device` (7, 12, 13);
-   обе задачи с bounded-очередями, flash вне transport task. Это следующий
-   шаг перед Web.
-5. **Web codec** — `VER=4`, системные ID, `ENTITY_PUT/REMOVE`; удалить
-   `WEB_CMD_*`.
-6. **Web service** — `Domain.post_system` для всех команд; удалить `Actions`
-   и `ha-web-actions`.
-7. **Web UI** — генерировать `COMMAND_*`, переписать `*_PUT/REMOVE` на
-   generic entity; сохранить `SNAPSHOT`.
-8. **Display/Automation** — те же константы; `AUTOMATION_ENABLE=9` уже
-   применён.
-9. **P4 smoke** — toggle, discovery, group put/remove, automation put/remove,
-   rename, device remove.
+4. **Executors** — сделано: `ha-config` (8, 10, 11), `ha-device`
+   (7, 12, 13); обе задачи с bounded-очередями, flash вне transport task.
+5. **Web codec** — сделано: `VER=4`, системные ID, `ENTITY_PUT/REMOVE`;
+   `WEB_CMD_*` удалены.
+6. **Web service** — сделано: `Domain.post_system` для всех команд;
+   `Actions` и `ha-web-actions` удалены.
+7. **Web UI** — сделано вручную: системные `COMMAND_*`, generic entity,
+   `SNAPSHOT` сохранён. Генерация констант — F8/A2.
+8. **Display/Automation** — сделано: те же `SystemCommand`/`COMMAND_*`;
+   `AUTOMATION_ENABLE=9` применён.
+9. **P4 smoke** — не выполнен: toggle, discovery, group put/remove,
+   automation put/remove, rename, device remove.
 
 ## 7. Открытые решения
 

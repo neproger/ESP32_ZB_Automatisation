@@ -796,12 +796,12 @@ dependencies = [
  "esp-idf-svc",
  "ha-automation",
  "ha-config",
+ "ha-device",
  "ha-display",
  "ha-domain",
  "ha-platform",
  "ha-schema",
  "ha-system",
- "ha-web-actions",
  "ha-web-service",
  "ha-wifi",
  "ha-zigbee-service",
@@ -829,6 +829,7 @@ name = "ha-device"
 version = "0.1.0"
 dependencies = [
  "ha-domain",
+ "log",
 ]
 
 [[package]]
@@ -885,17 +886,6 @@ name = "ha-web"
 version = "0.1.0"
 dependencies = [
  "ha-domain",
-]
-
-[[package]]
-name = "ha-web-actions"
-version = "0.1.0"
-dependencies = [
- "ha-config",
- "ha-device",
- "ha-domain",
- "ha-web",
- "log",
 ]
 
 [[package]]

@@ -9,13 +9,15 @@
 //! Entity/capabilities in the adapter, while here the Device service owns the
 //! canonical write. They are not V2 Device service endpoints.
 
+use std::sync::mpsc::{sync_channel, Receiver};
 use std::sync::Mutex;
 
 use ha_domain::canonical::{
     device_id_derive, CapabilitiesRecord, DeviceId, EntityId, EntityRecord, LogicalDeviceRecord,
-    SourceId, DEVICE_RECORD_LEN, ENTITY_CAPABILITIES, ENTITY_ENTITY, ENTITY_GROUP_ITEM,
-    ENTITY_LOGICAL_DEVICE, ENTITY_PROPERTY_STATE, ENTITY_RECORD_LEN, GROUP_ITEM_KEY_LEN,
-    STATE_KEY_LEN,
+    SourceId, SystemCommand, COMMAND_DEVICE_REMOVE, COMMAND_DEVICE_RENAME,
+    COMMAND_ENTITY_RENAME, DEVICE_RECORD_LEN, ENTITY_CAPABILITIES, ENTITY_ENTITY,
+    ENTITY_GROUP_ITEM, ENTITY_LOGICAL_DEVICE, ENTITY_PROPERTY_STATE, ENTITY_RECORD_LEN,
+    GROUP_ITEM_KEY_LEN, STATE_KEY_LEN,
 };
 use ha_domain::Error;
 use ha_domain::{Domain, DomainHandle, DomainTransaction, FactMeta, Value};
@@ -654,6 +656,116 @@ impl RemovalTicket {
     }
 }
 
+enum DeviceRequest {
+    RenameEntity {
+        entity: EntityId,
+        name: String,
+        source: u8,
+    },
+    Rename {
+        device: DeviceId,
+        name: String,
+        source: u8,
+    },
+    Remove {
+        device: DeviceId,
+        source: u8,
+    },
+}
+
+/// Register lifecycle commands. Executors only enqueue; the task performs
+/// flash/canonical writes outside the transport task.
+pub fn start(domain: DomainHandle) -> Result<(), String> {
+    let (sender, receiver) = sync_channel(8);
+    let rename_entity_tx = sender.clone();
+    domain
+        .register_command_with_source(COMMAND_ENTITY_RENAME, move |args, source| {
+            let Some(SystemCommand::EntityRename { entity, name }) =
+                SystemCommand::decode(COMMAND_ENTITY_RENAME, args)
+            else {
+                return Err(Error::InvalidSize);
+            };
+            rename_entity_tx
+                .try_send(DeviceRequest::RenameEntity {
+                    entity,
+                    name,
+                    source,
+                })
+                .map_err(|_| Error::NoSpace)
+        })
+        .map_err(|error| format!("device entity rename command: {error:?}"))?;
+    let rename_tx = sender.clone();
+    domain
+        .register_command_with_source(COMMAND_DEVICE_RENAME, move |args, source| {
+            let Some(SystemCommand::DeviceRename { device, name }) =
+                SystemCommand::decode(COMMAND_DEVICE_RENAME, args)
+            else {
+                return Err(Error::InvalidSize);
+            };
+            rename_tx
+                .try_send(DeviceRequest::Rename {
+                    device,
+                    name,
+                    source,
+                })
+                .map_err(|_| Error::NoSpace)
+        })
+        .map_err(|error| format!("device rename command: {error:?}"))?;
+    let remove_tx = sender;
+    domain
+        .register_command_with_source(COMMAND_DEVICE_REMOVE, move |args, source| {
+            let Some(SystemCommand::DeviceRemove { device }) =
+                SystemCommand::decode(COMMAND_DEVICE_REMOVE, args)
+            else {
+                return Err(Error::InvalidSize);
+            };
+            remove_tx
+                .try_send(DeviceRequest::Remove { device, source })
+                .map_err(|_| Error::NoSpace)
+        })
+        .map_err(|error| format!("device remove command: {error:?}"))?;
+    std::thread::Builder::new()
+        .name("device".into())
+        .stack_size(4096)
+        .spawn(move || run(domain, receiver))
+        .map_err(|error| format!("device task: {error:?}"))?;
+    Ok(())
+}
+
+fn run(domain: DomainHandle, receiver: Receiver<DeviceRequest>) {
+    while let Ok(request) = receiver.recv() {
+        match request {
+            DeviceRequest::RenameEntity {
+                entity,
+                name,
+                source,
+            } => {
+                if let Err(error) =
+                    domain.transaction(|transaction| rename_entity(transaction, source, entity, &name))
+                {
+                    log::warn!("device: entity rename failed: {error:?}");
+                }
+            }
+            DeviceRequest::Rename {
+                device,
+                name,
+                source,
+            } => {
+                if let Err(error) =
+                    domain.transaction(|transaction| rename(transaction, source, device, &name))
+                {
+                    log::warn!("device: rename failed: {error:?}");
+                }
+            }
+            DeviceRequest::Remove { device, source } => {
+                if let Err(error) = remove(&domain, source, device) {
+                    log::warn!("device: remove failed: {error:?}");
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -705,6 +817,56 @@ mod tests {
                 .unwrap();
         }
         domain
+    }
+
+    #[test]
+    fn start_handles_device_rename_and_remove_commands() {
+        let mut raw = domain();
+        let desc = DeviceDesc {
+            source: 7,
+            native_id: "cmd-device",
+            parent_native_id: None,
+            name: "old",
+        };
+        let id = register(&mut raw, 2, &desc).unwrap();
+        register_remover(7, remover).unwrap();
+        let domain = handle(raw);
+        start(domain.clone()).unwrap();
+        domain
+            .post_system(
+                SystemCommand::DeviceRename {
+                    device: id,
+                    name: "new".to_string(),
+                },
+                2,
+            )
+            .unwrap();
+        let mut record = [0u8; DEVICE_RECORD_LEN];
+        for _ in 0..50 {
+            domain
+                .entity_get(ENTITY_LOGICAL_DEVICE, &id.to_le_bytes(), &mut record)
+                .unwrap();
+            if decode_device(&record).name[..3] == *b"new" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(&decode_device(&record).name[..3], b"new");
+        domain
+            .post_system(SystemCommand::DeviceRemove { device: id }, 2)
+            .unwrap();
+        for _ in 0..50 {
+            if domain
+                .entity_meta(ENTITY_LOGICAL_DEVICE, &id.to_le_bytes())
+                .is_err()
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(domain
+            .entity_meta(ENTITY_LOGICAL_DEVICE, &id.to_le_bytes())
+            .is_err());
     }
 
     #[test]

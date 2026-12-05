@@ -23,10 +23,9 @@ use std::time::{Duration, Instant};
 use ha_domain::canonical::{
     CanonicalCommand, CapabilitiesRecord, CommandValue, EntityId, EntityRecord, GroupAutomationKey,
     GroupItemKey, GroupItemRecord, GroupKey, GroupRecord, LocationRecord, PropertyId,
-    RuleRecord, SettingsRecord, StateKey, WeatherRecord, WifiScanRecord,
+    RuleRecord, SettingsRecord, StateKey, SystemCommand, WeatherRecord, WifiScanRecord,
     WifiStatusRecord, ACTION_OFF, ACTION_ON, ACTION_SET, AUTOMATION_RECORD_LEN,
-    CAPABILITIES_LEN, COMMAND_AUTOMATION_ENABLE, COMMAND_PROPERTY, COMMAND_SETTINGS,
-    COMMAND_WIFI_CONNECT, COMMAND_WIFI_SCAN, ENTITY_AUTOMATION, ENTITY_CAPABILITIES,
+    CAPABILITIES_LEN, ENTITY_AUTOMATION, ENTITY_CAPABILITIES,
     ENTITY_ENTITY,
     ENTITY_GROUP, ENTITY_GROUP_AUTOMATION, ENTITY_GROUP_ITEM, ENTITY_LOCATION,
     ENTITY_LOGICAL_DEVICE, ENTITY_PROPERTY_STATE, ENTITY_SETTINGS, ENTITY_SYSTEM, ENTITY_WEATHER,
@@ -41,7 +40,7 @@ use ha_domain::canonical::{
     WEATHER_SNOWY_RAINY, WEATHER_WINDY, WEATHER_WINDY_VARIANT, WIFI_DEVICE_UID,
     WIFI_SCAN_RECORD_LEN, WIFI_STATUS_RECORD_LEN,
 };
-use ha_domain::{DomainHandle, Fact, FactKind, FactMeta, Filter, Value};
+use ha_domain::{DomainHandle, Fact, FactKind, Filter, Value};
 
 mod color;
 mod model;

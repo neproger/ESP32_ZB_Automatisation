@@ -1,6 +1,6 @@
 # V3 — единый протокол и архитектурная чистка
 
-> Статус: **A3 fixed; A1/A2 в работе**.
+> Статус: **A1/A3 implemented; A2 (генерация JS-констант) остаётся**.
 > Основание: аудит V3 от 2026-12-04 и решение оператора: система должна
 > работать на одном языке, без адаптеров между потребителями и Domain.
 > Команды, события и подписки — общие для Web, Display, Automation и будущего
@@ -175,9 +175,11 @@ browser
 
 #### A1. Общая командная шина Domain
 
-> Статус: **in progress**. ID 7 и 9–13, `SystemCommand` и
-> `DomainHandle::post_system` добавлены. Следующие подшаги — исполнители
-> config/Device, затем Web и Display.
+> Статус: **implemented for Domain/Web/Display**.
+> ID 7 и 9–13, `SystemCommand`, `post_system`, config/Device executors,
+> Web `VER=4` и единый `COMMAND_*` для Display сделаны.
+> `ha-web-actions`/`Actions`/`WEB_CMD_*` удалены. Осталась только генерация
+> JS-констант (A2/F8).
 
 **Проблема.** Сейчас два адаптера подряд:
 
@@ -520,7 +522,7 @@ bounded-буфере; frame отдавать в очередь без лишне
 
 | Шаг | Работа | Зависит от | Статус | Результат |
 |---|---|---|---|---|
-| 1 | A1 + A2 + A3 | — | in progress (A3 fixed; command IDs added) | Удалён `ha-web-actions`; один canonical язык |
+| 1 | A1 + A2 + A3 | — | A1/A3 done; A2 open | Удалён `ha-web-actions`; один canonical язык |
 | 2 | B1 | — | todo | Domain storage в platform |
 | 3 | B2 | — | todo | Dispatcher без Domain-lock |
 | 4 | C1 | — | todo | Нет boot-срабатываний Automation |
