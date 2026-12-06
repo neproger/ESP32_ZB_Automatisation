@@ -35,6 +35,7 @@ struct Client {
     /// Snapshot frames are sent before live deltas and do not count toward the
     /// slow-client delta budget.
     snapshot: Vec<Vec<u8>>,
+    snapshot_bytes: usize,
     queue: VecDeque<Vec<u8>>,
     bytes: usize,
     seq: u16,
@@ -47,9 +48,9 @@ static MODEL_BLOB: Mutex<Option<Arc<Vec<u8>>>> = Mutex::new(None);
 static MODEL_GEN: AtomicU32 = AtomicU32::new(0);
 static ASSETS: Mutex<Option<Assets>> = Mutex::new(None);
 struct Assets {
-    index: Vec<u8>,
-    js: Vec<u8>,
-    css: Vec<u8>,
+    index: &'static [u8],
+    js: &'static [u8],
+    css: &'static [u8],
 }
 
 static SNAPSHOT_TX: Mutex<Option<SyncSender<SnapshotRequest>>> = Mutex::new(None);
@@ -67,10 +68,12 @@ pub fn start(domain: DomainHandle) -> bool {
     // `/model.bin` is rebuilt from Domain on demand, so the handler needs a handle.
     *MODEL_DOMAIN.lock().unwrap() = Some(domain.clone());
     *MODEL_BLOB.lock().unwrap() = None;
+    // The gzip bundles are flash-resident; copying them into internal RAM
+    // starves the ESP-Hosted TX path, which then dies under web traffic.
     *ASSETS.lock().unwrap() = Some(Assets {
-        index: INDEX.to_vec(),
-        js: APP_JS.to_vec(),
-        css: APP_CSS.to_vec(),
+        index: INDEX,
+        js: APP_JS,
+        css: APP_CSS,
     });
     let mut config: httpd_config_t = unsafe { std::mem::zeroed() };
     config.server_port = 80;
@@ -317,7 +320,7 @@ unsafe extern "C" fn index_handler(req: *mut httpd_req_t) -> esp_err_t {
     let Some(assets) = assets.as_ref() else {
         return ESP_FAIL;
     };
-    serve(req, "text/html", &assets.index)
+    serve(req, "text/html", assets.index)
 }
 
 unsafe extern "C" fn js_handler(req: *mut httpd_req_t) -> esp_err_t {
@@ -325,7 +328,7 @@ unsafe extern "C" fn js_handler(req: *mut httpd_req_t) -> esp_err_t {
     let Some(assets) = assets.as_ref() else {
         return ESP_FAIL;
     };
-    serve(req, "text/javascript", &assets.js)
+    serve(req, "text/javascript", assets.js)
 }
 
 unsafe extern "C" fn css_handler(req: *mut httpd_req_t) -> esp_err_t {
@@ -333,7 +336,7 @@ unsafe extern "C" fn css_handler(req: *mut httpd_req_t) -> esp_err_t {
     let Some(assets) = assets.as_ref() else {
         return ESP_FAIL;
     };
-    serve(req, "text/css", &assets.css)
+    serve(req, "text/css", assets.css)
 }
 
 unsafe extern "C" fn model_handler(req: *mut httpd_req_t) -> esp_err_t {

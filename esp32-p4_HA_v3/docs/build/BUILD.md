@@ -91,8 +91,11 @@ espflash flash --port COM11 --baud 921600 `
   ESP-Hosted TX-flow-control забивается, и при двух параллельных запросах
   браузера httpd-задача встаёт. `send_body` режет ответ на 1 КБ и делает
   yield 10 мс между чанками.
-- Статика (`index.html`, `app.js`, `app.css`) копируется в heap при старте и
-  отдаётся из RAM: layout/адреса flash больше не влияют на TCP-отправку.
+- Статика (`index.html`, `app.js`, `app.css`) отдаётся из flash-констант; в
+  internal RAM не копируется.
+- `CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768`: gzip `app.js` ~25 КБ должен влезать
+  в send-буфер. С 16 КБ httpd блокируется на `send()` и получает EAGAIN
+  (`httpd_sock_err: error in send : 11`) — страница не загружается.
 - `send_wait_timeout=2`, `recv_wait_timeout=5`.
 - HTTP-сервер стартует после `IP_EVENT_STA_GOT_IP`. Слушатель, созданный до
   выдачи IP, соединения не принимает.

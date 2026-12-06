@@ -9,7 +9,7 @@ import { getEvents, setLive } from './events.js'
 // Порядок (не теряем изменения):
 //   1) WS open → SNAPSHOT_STATE. Сервер атомарно регистрирует клиента и шлёт STATE,
 //      поэтому дельты не теряются между регистрацией и снапшотом.
-//   2) по SYNC_BEGIN (регистрация уже произошла) → GET /model.bin, применяем MODEL.
+//   2) по SYNC_END (снапшот дочитан) → GET /model.bin, применяем MODEL.
 //   3) применяем буферизованные кадры: STATE-снапшот, затем live-дельты.
 //   4) /model.bin недоступен → полный WS-snapshot (fallback).
 
@@ -54,6 +54,10 @@ function applyFrame(type, payload) {
 }
 
 function finishSync() {
+  // Only a completed sync proves the session is healthy; do not reset the
+  // reconnect backoff on open alone or a server that closes immediately
+  // turns into a 500 ms reconnect loop.
+  reconnectDelay = 500
   if (mode === 'live') return
   const frames = pending
   pending = []
@@ -71,9 +75,13 @@ function requestModel() {
   if (modelRequested) return
   modelRequested = true
   const id = syncId
-  fetch(`${location.origin}/model.bin`, { cache: 'no-store' })
+  // A hung model fetch would keep the UI in sync forever with a live socket.
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 5000)
+  fetch(`${location.origin}/model.bin`, { cache: 'no-store', signal: ctrl.signal })
     .then((r) => { if (!r.ok) throw new Error(`http ${r.status}`); return r.arrayBuffer() })
     .then((buf) => {
+      clearTimeout(timer)
       if (id !== syncId) return
       const recs = parseSnapshot(buf)
       if (!recs) throw new Error('bad model')
@@ -83,6 +91,7 @@ function requestModel() {
       if (snapshotDone) finishSync()
     })
     .catch((err) => {
+      clearTimeout(timer)
       if (id !== syncId) return
       console.warn('model.bin unavailable, full WS snapshot:', err)
       // Старый STATE-снапшот мог прийти не до конца: его хвост отбрасываем,
@@ -140,13 +149,14 @@ function onFrame(buf) {
     postSnapshotAt = null
     if (fullSync) model.clearAll()
     else model.clearState()
-    // Регистрация уже произошла — model.bin, собранный после неё, не отстанет.
-    if (!fullSync) requestModel()
     return
   }
   if (frame.type === MSG.SYNC_END) {
     snapshotDone = true
     postSnapshotAt = pending.length
+    // Fetch the model after the state snapshot so the bulk HTTP body does not
+    // compete with the snapshot burst on the shared ESP-Hosted link.
+    if (!fullSync) requestModel()
     if (modelReady) finishSync()
     return
   }
@@ -159,7 +169,6 @@ function connect() {
   socket.onopen = () => {
     status = 'online'
     lastSeq = -1
-    reconnectDelay = 500
     emit()
     beginSync()
   }

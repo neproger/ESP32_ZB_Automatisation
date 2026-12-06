@@ -51,6 +51,7 @@ pub(super) fn enqueue_snapshot(fd: i32, domain: &DomainHandle, state_only: bool)
             clients.push(Client {
                 fd,
                 snapshot: Vec::new(),
+                snapshot_bytes: 0,
                 queue: VecDeque::new(),
                 bytes: 0,
                 seq: 0,
@@ -64,6 +65,7 @@ pub(super) fn enqueue_snapshot(fd: i32, domain: &DomainHandle, state_only: bool)
         };
         // A re-request supersedes anything queued before the snapshot.
         client.snapshot.clear();
+        client.snapshot_bytes = 0;
         client.queue.clear();
         client.bytes = 0;
         if !enqueue_snapshot_frame(client, control::SYNC_BEGIN, &count.to_le_bytes()) {
