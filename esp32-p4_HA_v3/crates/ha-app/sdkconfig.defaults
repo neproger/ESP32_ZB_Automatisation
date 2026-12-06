@@ -78,6 +78,8 @@ CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_LV_COLOR_FORMAT_RGB565=y
 CONFIG_LV_COLOR_DEPTH=16
 CONFIG_LV_GRADIENT_MAX_STOPS=8
+# 60 Hz instead of the 30 Hz default: page transitions get twice the frames.
+CONFIG_LV_DEF_REFR_PERIOD=16
 
 # esp_lcd/esp_lcd_touch тянут legacy-драйвер i2c вместе с esp_driver_i2c.
 # Используется только новый драйвер, поэтому стартовый конфликт-чек выключаем.

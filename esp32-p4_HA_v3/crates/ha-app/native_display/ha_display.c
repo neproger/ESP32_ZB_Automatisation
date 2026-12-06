@@ -150,7 +150,9 @@ static esp_err_t panel_init(void)
         .dpi_clock_freq_mhz = BOARD_P4_LCD_DPI_CLK_MHZ,
         .in_color_format = LCD_COLOR_FMT_RGB565,
         .out_color_format = LCD_COLOR_FMT_RGB565,
-        .num_fbs = 1,
+        /* Two framebuffers + LVGL direct mode: the panel scans one while LVGL
+         * draws the other, and the switch happens on the frame boundary. */
+        .num_fbs = 2,
         .video_timing = {
             .h_size = BOARD_P4_LCD_H_RES,
             .v_size = BOARD_P4_LCD_V_RES,
@@ -253,11 +255,13 @@ static lv_display_t *lvgl_start(void)
             .buff_spiram = 1,
             .sw_rotate = 0,
             .full_refresh = 0,
-            .direct_mode = 0,
+            .direct_mode = 1,
         },
     };
     const lvgl_port_display_dsi_cfg_t dsi = {
-        .flags = {.avoid_tearing = 0},
+        /* Use the DSI framebuffers as LVGL draw buffers; flush waits for the
+         * previous frame to finish instead of writing into the scanned one. */
+        .flags = {.avoid_tearing = 1},
     };
     lv_display_t *lv_disp = lvgl_port_add_disp_dsi(&disp, &dsi);
     if (lv_disp == NULL) {
