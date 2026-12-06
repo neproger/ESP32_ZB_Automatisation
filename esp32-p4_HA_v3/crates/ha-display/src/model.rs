@@ -122,7 +122,7 @@ pub(super) fn collect_group_automations(domain: &DomainHandle, group: u64) -> Ve
             title = c_string(&record.title);
         }
         if title.is_empty() {
-            title = "Автоматизация".into();
+            title = format!("Правило #{}", key.automation_id);
         }
         items.push(AutomationItem {
             automation: key.automation_id,
