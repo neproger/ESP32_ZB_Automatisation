@@ -1,6 +1,6 @@
 # V3 — реестр архитектурных проблем
 
-> Статус: **14 fixed, F8 won't fix, F15/F16 open, F17 partial (2026-12-06)**.
+> Статус: **15 fixed, F8/F16 won't fix, F17 partial (2026-12-06)**.
 > Аудит 2026-12-04; реестр обновляется по мере закрытия пунктов.
 > Это перечень проблем, а не план рефакторинга.
 > План исправлений и порядок шагов:
@@ -11,7 +11,7 @@
 ## 1. Сводка
 
 Всего 18 пунктов: **2 Must fix, 12 Should fix, 4 Nice to have**.
-Сейчас: **14 fixed, 1 won't fix, 2 open, 1 partial**.
+Сейчас: **15 fixed, 2 won't fix, 1 partial**.
 
 | ID | Приоритет | Тип | Модуль | Кратко | Работа | Статус |
 |---|---|---|---|---|---|---|
@@ -29,8 +29,8 @@
 | F12 | Should fix | correctness | `ha-web-service` | Snapshot молча пропускает таблицу | E2 | fixed |
 | F13 | Should fix | test/guard | `ha-schema`/`ha-domain` | Нет проверки capacity vs лимит snapshot | D2 | fixed |
 | F14 | Should fix | contract/docs | `ha-domain` | Документ и Cargo расходятся по `ha-model` | B4 | fixed |
-| F15 | Nice to have | modularity | `ha-device` | Один файл на lifecycle и removal | F1 | open |
-| F16 | Nice to have | build/lean | `z2m-rs` | Монолит generated-кода | F2 | open |
+| F15 | Nice to have | modularity | `ha-device` | Один файл на lifecycle и removal | F1 | fixed |
+| F16 | Nice to have | build/lean | `z2m-rs` | Монолит generated-кода | F2 | won't fix |
 | F17 | Nice to have | perf | `ha-web-service` | Аллокации на каждый факт в Web | E3 | partial |
 | F18 | Nice to have | robustness | `ha-web-service` | Нет проверки версии Web-кадра | E4 | fixed |
 
@@ -224,29 +224,33 @@
 
 ### F15. `ha-device` — один файл на два job
 
-- **Где:** `crates/ha-device/src/lib.rs` (~1200 строк).
+- **Статус:** fixed; removal вынесен в `crates/ha-device/src/removal.rs`.
+- **Где:** `crates/ha-device/src/lib.rs` и `removal.rs`.
 - **Что не так:** lifecycle (`register/bind/rename`) и removal
-  (`prepare/invoke/remove_canonical`) смешаны.
-- **Сценарий:** ошибка в removal-плане требует чтения всего файла.
-- **Исправление:** `lifecycle.rs` + `removal.rs`, без изменения поведения.
-  Шаг F1.
+  (`prepare/invoke/remove_canonical`) были смешаны.
+- **Сценарий:** ошибка в removal-плане требовала чтения всего файла.
+- **Исправление:** `lib.rs` (lifecycle/task) + `removal.rs`; поведение не
+  менялось. Шаг F1.
 
 ### F16. `z2m-rs` — монолит generated-кода
 
+- **Статус:** won't fix. Это build-only оптимизация; каталог единый, а
+  feature-gate без изменения генератора не уменьшает текущий образ.
 - **Где:** `crates/z2m-rs/src/generated` (~100 тыс. строк).
 - **Что не так:** все профили компилируются одним крейтом.
-- **Сценарий:** любое изменение каталога пересобирает всё; в образ попадают
-  неиспользуемые профили.
-- **Исправление:** feature-gate по семействам или генерация только нужного
-  каталога. Шаг F2.
+- **Сценарий:** изменение каталога пересобирает всё.
+- **Исправление:** отложено; при необходимости — отдельная задача генератора,
+  не в рамках текущей чистки. Шаг F2.
 
 ### F17. Web hot path аллоцирует на каждый факт
 
-- **Где:** `crates/ha-web-service/src/lib.rs:271-336`.
-- **Что не так:** `drain` делает `vec![0; record_len]`, `upsert` — новый
-  `Vec`, `broadcast_one` — frame.
+- **Статус:** partial; record/payload буферы переиспользуются. Frame
+  остаётся отдельным `Vec` в per-client очереди.
+- **Где:** `crates/ha-web-service/src/lib.rs`.
+- **Что не так:** `drain`/`upsert` аллоцировали на каждый факт.
 - **Сценарий:** burst отчётов → heap-churn.
-- **Исправление:** переиспользовать bounded-буфер. Шаг E3.
+- **Исправление:** reusable record/payload buffers; frame-аллокация — часть
+  bounded per-client queue. Шаг E3.
 
 ### F18. Нет проверки версии Web-кадра
 

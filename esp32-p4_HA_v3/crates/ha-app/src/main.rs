@@ -102,6 +102,9 @@ fn main() {
         log::error!("system: start failed: {error}");
         return;
     }
+    // Consume boot/configure facts before Automation subscribes. Existing
+    // Display/System subscribers may see them; initial reads cover their state.
+    let _ = domain.dispatch_once();
     if let Err(error) = ha_automation::start(domain.clone()) {
         log::error!("automation: start failed: {error}");
         return;
