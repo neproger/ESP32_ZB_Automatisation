@@ -1,7 +1,7 @@
 use super::*;
 
-/// Matches V2's group change transition.
-const PAGE_ANIM_MS: u32 = 220;
+/// Slower than V2's 220 ms on purpose: at 60 Hz it gives ~24 frames per slide.
+const PAGE_ANIM_MS: u32 = 400;
 
 unsafe fn control_context(
     entity: EntityId,
