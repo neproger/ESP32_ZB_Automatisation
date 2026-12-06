@@ -67,6 +67,7 @@ export default function AutomationForm({ id, automations, onClose }) {
     op: t.op ?? 1,
     edge: t.edge ?? 0,
     value: t.value ?? 0,
+    value2: t.value2 ?? 0,
   })
   const actionFromWire = (w) => ({
     entity: fromEntity(w.entity),
@@ -151,7 +152,7 @@ export default function AutomationForm({ id, automations, onClose }) {
       ? { kind: 1, minutesOfDay: hhmmToMinutes(t.timeStr), weekdayMask: t.weekdayMask }
       : Number(t.kind) === 0
         ? { kind: 0, entity: toEntity(t.entity), eventId: Number(t.eventId) }
-        : { kind: 2, entity: toEntity(t.entity), property: Number(t.property) || 0, op: Number(t.op) || 1, edge: Number(t.edge) || 0, value: Number(t.value) || 0 }
+        : { kind: 2, entity: toEntity(t.entity), property: Number(t.property) || 0, op: Number(t.op) || 1, edge: Number(t.edge) || 0, value: Number(t.value) || 0, value2: Number(t.value2) || 0 }
 
   const toActionWire = (a) => {
     const shape = valueShapeOf(a.property)
@@ -279,7 +280,15 @@ export default function AutomationForm({ id, automations, onClose }) {
                   </select>
                 </Field>
                 <Field label="значение">
-                  <input className="ep" type="number" step="any" value={t.value} onChange={(e) => updateTrigger(i, { value: e.target.value })} />
+                  {Number(t.op) === 8 ? (
+                    <span className="af-num">
+                      <input className="ep" type="number" step="any" value={t.value} onChange={(e) => updateTrigger(i, { value: e.target.value })} />
+                      <span className="muted">…</span>
+                      <input className="ep" type="number" step="any" value={t.value2 ?? 0} onChange={(e) => updateTrigger(i, { value2: e.target.value })} />
+                    </span>
+                  ) : (
+                    <input className="ep" type="number" step="any" value={t.value} onChange={(e) => updateTrigger(i, { value: e.target.value })} />
+                  )}
                 </Field>
                 <Field label="реакция">
                   <select value={t.edge} onChange={(e) => updateTrigger(i, { edge: Number(e.target.value) })}>

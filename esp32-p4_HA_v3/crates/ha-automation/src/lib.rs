@@ -540,7 +540,8 @@ mod tests {
     use super::*;
     use ha_domain::canonical::{
         AbiError, RuleAction, RuleCommandValue, RuleCompare, RuleCondition, RuleRef, RuleTrigger,
-        ACTION_ON, PROPERTY_BRIGHTNESS, PROPERTY_POWER, RULE_ACTION_RESERVED_OFFSET,
+        ACTION_ON, PROPERTY_BRIGHTNESS, PROPERTY_POWER, PROPERTY_TEMPERATURE,
+        RULE_ACTION_RESERVED_OFFSET,
         RULE_ACTION_VALUE_OFFSET, RULE_COMMAND_KIND_OFFSET, RULE_CONDITION_RESERVED_OFFSET,
         RULE_ENABLED_OFFSET, RULE_RESERVED_OFFSET, RULE_TRIGGER_EDGE_OFFSET,
         RULE_TRIGGER_RESERVED_OFFSET,
@@ -853,6 +854,46 @@ mod tests {
             actions.push(command)
         });
         assert_eq!(actions.len(), 1);
+    }
+
+    #[test]
+    fn range_trigger_uses_both_bounds() {
+        let trigger = Trigger {
+            entity: ENTITY_ID_SOURCE,
+            event_id: 0,
+            property: PROPERTY_TEMPERATURE,
+            value: 20.0,
+            value2: 21.0,
+            minutes: 0,
+            kind: TRIGGER_STATE,
+            op: 8,
+            edge: EDGE_RISING,
+            weekday: 0,
+        };
+        assert!(!state_matches(
+            &trigger,
+            50,
+            PROPERTY_TEMPERATURE,
+            19.9,
+            true,
+            19.9
+        ));
+        assert!(state_matches(
+            &trigger,
+            50,
+            PROPERTY_TEMPERATURE,
+            20.5,
+            true,
+            19.9
+        ));
+        assert!(!state_matches(
+            &trigger,
+            50,
+            PROPERTY_TEMPERATURE,
+            21.5,
+            true,
+            20.5
+        ));
     }
 
     #[test]

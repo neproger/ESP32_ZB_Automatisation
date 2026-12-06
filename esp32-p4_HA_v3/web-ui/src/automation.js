@@ -12,7 +12,7 @@ export const TRIGGER_KINDS = [
 
 // Операторы STATE-триггера и условий (ha_condition_op_t).
 export const TRIGGER_OPS = [
-  [1, '='], [2, '≠'], [3, '>'], [4, '<'], [5, '≥'], [6, '≤'],
+  [1, '='], [2, '≠'], [3, '>'], [4, '<'], [5, '≥'], [6, '≤'], [8, 'диапазон'],
 ]
 export const CONDITION_OPS = [
   [1, '='], [2, '≠'], [3, '>'], [4, '<'], [5, '≥'], [6, '≤'], [7, 'содержит биты'], [8, 'диапазон'],
@@ -68,7 +68,8 @@ export function describeTrigger(t, nameOf) {
   if (t.kind === 0) {
     return `${who} · ${eventName(t.eventId)}`
   }
-  return `${who}: ${propertyName(t.property)} ${label(TRIGGER_OPS, t.op)} ${t.value} (${label(TRIGGER_EDGES, t.edge)})`
+  const value = t.op === 8 ? `${t.value}…${t.value2}` : t.value
+  return `${who}: ${propertyName(t.property)} ${label(TRIGGER_OPS, t.op)} ${value} (${label(TRIGGER_EDGES, t.edge)})`
 }
 
 export function describeCondition(c, nameOf) {
