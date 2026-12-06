@@ -1,7 +1,7 @@
 use super::*;
 
-/// Slower than V2's 220 ms on purpose: at 60 Hz it gives ~24 frames per slide.
-const PAGE_ANIM_MS: u32 = 400;
+/// At 60 Hz this gives ~16 frames per slide.
+const PAGE_ANIM_MS: u32 = 260;
 
 unsafe fn control_context(
     entity: EntityId,
