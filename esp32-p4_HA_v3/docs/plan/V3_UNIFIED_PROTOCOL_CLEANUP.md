@@ -530,8 +530,8 @@ bounded-буфере; frame отдавать в очередь без лишне
 | 6 | C2 + C3 | — | todo | Явные ошибки старта и корректный Display |
 | 7 | E2 + D2 | — | todo | Snapshot не теряет данные |
 | 8 | E1 | A1 | todo | Кэш `/model.bin` |
-| 9 | B3 + B4 | B1 | todo | Fixed payload, единый контракт Domain |
-| 10 | E3 + E4 | A1 | todo | Web hot path и версия кадра |
+| 9 | B3 + B4 | B1 | B4 done; B3 open | Fixed payload, единый контракт Domain |
+| 10 | E3 + E4 | A1 | E4 done; E3 open | Web hot path и версия кадра |
 | 11 | F1 + F2 | — | todo | Модульность и сборка |
 
 Правило: один шаг — один маленький коммит. После каждого шага:
