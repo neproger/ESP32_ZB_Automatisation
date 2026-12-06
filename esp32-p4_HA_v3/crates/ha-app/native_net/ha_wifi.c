@@ -16,7 +16,6 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
-#include "ping/ping_sock.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
@@ -31,11 +30,6 @@ static const char *TAG = "ha_net";
 #define WIFI_WATCHDOG_MS 5000
 #define WIFI_RECONNECT_GRACE_MS 15000
 #define RECONNECT_MAX_SHIFT 5
-/* ICMP liveness probe: DISCONNECTED events can be lost, and ap_info is an RPC
- * that breaks the C3 transport, so ping the DHCP gateway instead. */
-#define LINK_PROBE_INTERVAL_MS 30000
-#define LINK_PROBE_TIMEOUT_MS 3000
-#define LINK_PROBE_FAILS 3
 #define WIFI_KNOWN_MAX 8
 #define WIFI_SCAN_MAX 16
 #define WIFI_SSID_MAX 33
@@ -94,15 +88,6 @@ static volatile bool s_reconnect_pending;
 static uint32_t s_fail_count;
 /* Last connect request: the watchdog gives DHCP time before interfering. */
 static TickType_t s_last_connect_at;
-/* Link probe state. */
-static esp_ping_handle_t s_ping;
-static SemaphoreHandle_t s_ping_done;
-static volatile uint32_t s_ping_replies;
-static uint32_t s_ping_target;
-static esp_ip4_addr_t s_gateway;
-static uint32_t s_link_fails;
-static TickType_t s_last_probe;
-static bool s_probe_seen;
 
 static void store_scan_results(const wifi_scan_ap_t *aps, size_t count);
 
@@ -457,100 +442,6 @@ static void wifi_watchdog(void)
     schedule_reconnect();
 }
 
-static void ping_reply(esp_ping_handle_t hdl, void *args)
-{
-    (void)hdl;
-    (void)args;
-    s_ping_replies++;
-}
-
-static void ping_timeout(esp_ping_handle_t hdl, void *args)
-{
-    (void)hdl;
-    (void)args;
-}
-
-static void ping_end(esp_ping_handle_t hdl, void *args)
-{
-    (void)hdl;
-    (void)args;
-    if (s_ping_done != NULL) {
-        xSemaphoreGive(s_ping_done);
-    }
-}
-
-static bool gateway_alive(void)
-{
-    if (s_gateway.addr == 0 || s_ping_done == NULL) {
-        return true; /* nothing to probe yet; never judge on missing data */
-    }
-    if (s_ping == NULL || s_ping_target != s_gateway.addr) {
-        if (s_ping != NULL) {
-            esp_ping_delete_session(s_ping);
-            s_ping = NULL;
-        }
-        esp_ping_config_t config = ESP_PING_DEFAULT_CONFIG();
-        config.count = 1;
-        config.interval_ms = 1000;
-        config.timeout_ms = LINK_PROBE_TIMEOUT_MS;
-        ip_addr_copy_from_ip4(config.target_addr, s_gateway);
-        const esp_ping_callbacks_t callbacks = {
-            .cb_args = NULL,
-            .on_ping_success = ping_reply,
-            .on_ping_timeout = ping_timeout,
-            .on_ping_end = ping_end,
-        };
-        if (esp_ping_new_session(&config, &callbacks, &s_ping) != ESP_OK) {
-            s_ping = NULL;
-            return true; /* cannot probe: do not declare the link dead */
-        }
-        s_ping_target = s_gateway.addr;
-    }
-    s_ping_replies = 0;
-    xSemaphoreTake(s_ping_done, 0);
-    if (esp_ping_start(s_ping) != ESP_OK) {
-        return true;
-    }
-    const bool ok = xSemaphoreTake(s_ping_done, pdMS_TO_TICKS(LINK_PROBE_TIMEOUT_MS + 1000)) ==
-                        pdTRUE &&
-                    s_ping_replies > 0;
-    (void)esp_ping_stop(s_ping);
-    return ok;
-}
-
-/* GOT_IP can be the last event we ever see while the radio is gone. Probe the
- * gateway; repeated misses re-run autoconnect instead of staying "connected"
- * with a dead link forever. */
-static void link_watchdog(void)
-{
-    if (!s_connected || s_reconnect_pending || s_gateway.addr == 0) {
-        return;
-    }
-    if ((xTaskGetTickCount() - s_last_probe) < pdMS_TO_TICKS(LINK_PROBE_INTERVAL_MS)) {
-        return;
-    }
-    s_last_probe = xTaskGetTickCount();
-    if (gateway_alive()) {
-        if (!s_probe_seen) {
-            s_probe_seen = true;
-            ESP_LOGI(TAG, "probe: gateway reachable");
-        }
-        s_link_fails = 0;
-        return;
-    }
-    s_link_fails++;
-    ESP_LOGW(TAG, "probe: gateway unreachable (%u/%u)", (unsigned)s_link_fails,
-             (unsigned)LINK_PROBE_FAILS);
-    if (s_link_fails < LINK_PROBE_FAILS) {
-        return;
-    }
-    s_link_fails = 0;
-    ESP_LOGW(TAG, "probe: link lost without event; reconnecting");
-    s_connected = false;
-    s_state = 4; /* failed */
-    schedule_reconnect();
-}
-
 /* A bare reason number does not diagnose anything. */
 static const char *reason_name(int reason)
 {
@@ -609,9 +500,6 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         s_state = 3; /* connected */
         s_reconnect_pending = false;
         s_fail_count = 0; /* link is up: reset the backoff */
-        s_gateway = event->ip_info.gw;
-        s_link_fails = 0;
-        s_last_probe = xTaskGetTickCount();
     }
 }
 
@@ -684,7 +572,6 @@ static void wifi_task(void *arg)
         } else {
             wifi_watchdog();
         }
-        link_watchdog();
     }
 }
 
@@ -748,8 +635,7 @@ esp_err_t ha_wifi_start(void)
 
     s_queue = xQueueCreate(4, sizeof(wifi_req_t));
     s_scan_mutex = xSemaphoreCreateMutex();
-    s_ping_done = xSemaphoreCreateBinary();
-    if (s_queue == NULL || s_scan_mutex == NULL || s_ping_done == NULL) {
+    if (s_queue == NULL || s_scan_mutex == NULL) {
         return ESP_ERR_NO_MEM;
     }
 
