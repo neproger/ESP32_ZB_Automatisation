@@ -87,7 +87,6 @@ pub(super) unsafe fn build_settings(domain: &DomainHandle) -> Page {
         context as *mut _,
     );
 
-    lv_screen_load(screen);
     Page {
         screen,
         widgets: Vec::new(),

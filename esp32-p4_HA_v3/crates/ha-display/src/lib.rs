@@ -57,7 +57,7 @@ use color::*;
 use model::*;
 use settings::*;
 use wifi::*;
-use pages::{build_page, replace_page};
+use pages::{build_page, replace_page, replace_page_anim};
 use widgets::*;
 use commands::{post_automation, post_property, post_settings, post_wifi_connect};
 use menu::{build_menu, hide_menu, on_bar_pressed, on_bar_released};

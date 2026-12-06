@@ -264,7 +264,6 @@ pub(super) unsafe fn build_wifi(domain: &DomainHandle) -> Page {
     WIFI_LIST.store(list, Ordering::Relaxed);
     fill_wifi_list(domain, list);
 
-    lv_screen_load(screen);
     Page {
         screen,
         widgets: Vec::new(),

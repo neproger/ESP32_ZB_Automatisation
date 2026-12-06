@@ -194,6 +194,11 @@ pub fn navigate(domain: &DomainHandle, nav: Nav) {
             }
             let current = CURRENT.load(Ordering::Relaxed);
             let len = groups.len();
+            let forward = match nav {
+                Nav::Delta(delta) => delta > 0,
+                Nav::Index(index) => index > current,
+                _ => false,
+            };
             let next = match nav {
                 Nav::Delta(delta) => {
                     let mut next = current as i32 + delta;
@@ -211,7 +216,14 @@ pub fn navigate(domain: &DomainHandle, nav: Nav) {
             }
             unsafe {
                 let page = build_page(domain, &groups, next);
-                replace_page(page);
+                replace_page_anim(
+                    page,
+                    if forward {
+                        lv_screen_load_anim_t_LV_SCREEN_LOAD_ANIM_MOVE_LEFT
+                    } else {
+                        lv_screen_load_anim_t_LV_SCREEN_LOAD_ANIM_MOVE_RIGHT
+                    },
+                );
             }
             CURRENT.store(next, Ordering::Relaxed);
             unlock();
@@ -232,7 +244,10 @@ pub fn navigate(domain: &DomainHandle, nav: Nav) {
                 hide_menu();
                 close_wifi_dialog();
                 let page = build_page(domain, &groups, index);
-                replace_page(page);
+                replace_page_anim(
+                    page,
+                    lv_screen_load_anim_t_LV_SCREEN_LOAD_ANIM_MOVE_RIGHT,
+                );
             }
             CURRENT.store(index, Ordering::Relaxed);
             unlock();
@@ -246,7 +261,10 @@ pub fn navigate(domain: &DomainHandle, nav: Nav) {
                 hide_menu();
                 close_wifi_dialog();
                 let page = build_settings(domain);
-                replace_page(page);
+                replace_page_anim(
+                    page,
+                    lv_screen_load_anim_t_LV_SCREEN_LOAD_ANIM_MOVE_LEFT,
+                );
             }
             unlock();
             VIEW.store(View::Settings as u8, Ordering::Relaxed);
@@ -258,7 +276,10 @@ pub fn navigate(domain: &DomainHandle, nav: Nav) {
             unsafe {
                 hide_menu();
                 let page = build_wifi(domain);
-                replace_page(page);
+                replace_page_anim(
+                    page,
+                    lv_screen_load_anim_t_LV_SCREEN_LOAD_ANIM_MOVE_LEFT,
+                );
             }
             unlock();
             VIEW.store(View::Wifi as u8, Ordering::Relaxed);

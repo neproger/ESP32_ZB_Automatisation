@@ -1,5 +1,8 @@
 use super::*;
 
+/// Matches V2's group change transition.
+const PAGE_ANIM_MS: u32 = 220;
+
 unsafe fn control_context(
     entity: EntityId,
     property: PropertyId,
@@ -397,7 +400,6 @@ pub(crate) unsafe fn build_page(domain: &DomainHandle, groups: &[GroupRef], inde
         }
     }
 
-    lv_screen_load(screen);
     Page {
         screen,
         widgets,
@@ -411,6 +413,18 @@ pub(crate) unsafe fn replace_page(page: Page) {
     lv_screen_load(page.screen);
     if let Some(old) = old {
         lv_obj_delete(old.screen);
+    }
+    *PAGE.lock().unwrap() = Some(page);
+}
+
+/// Same as `replace_page`, but the old screen is deleted by LVGL when the
+/// transition ends (auto_del).
+pub(crate) unsafe fn replace_page_anim(page: Page, anim: lv_screen_load_anim_t) {
+    let old = PAGE.lock().unwrap().take();
+    if old.is_some() {
+        lv_screen_load_anim(page.screen, anim, PAGE_ANIM_MS, 0, true);
+    } else {
+        lv_screen_load(page.screen);
     }
     *PAGE.lock().unwrap() = Some(page);
 }
