@@ -118,6 +118,10 @@ fn main() {
     }
     #[cfg(feature = "p4-lock-metrics")]
     ha_platform::p4_probe::start(domain.clone());
+    log::info!(
+        "boot: reset reason={}",
+        unsafe { esp_idf_svc::sys::esp_reset_reason() }
+    );
     log::info!("ha-app ready: device table + journal, waiting for button events");
     ha_config::seed_defaults(&domain);
     unsafe {
