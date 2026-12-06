@@ -3,7 +3,7 @@ import { useStore } from '../useStore.js'
 import { store } from '../store.js'
 import { automationPut, ENTITY_SOURCE } from '../proto.js'
 import {
-  TRIGGER_KINDS, TRIGGER_OPS, TRIGGER_EDGES, CONDITION_OPS, WEEKDAY_LABELS,
+  TRIGGER_KINDS, CONDITION_OPS, ACTION_BRANCHES, WEEKDAY_LABELS,
   SYSTEM_EVENT_OPTIONS, ACTION_PROPERTIES, minutesToHHMM, hhmmToMinutes,
 } from '../automation.js'
 import { PROPERTY, ACTION, COMMAND_VALUE, propertyName, actionName, eventName } from '../semantics.js'
@@ -47,8 +47,8 @@ function propsOf(entityStr) {
   return [...set.values()].sort((a, b) => a.property - b.property)
 }
 
-const newTrigger = () => ({ kind: 1, entity: SRC, eventId: SYSTEM_EVENT_OPTIONS[0][0], timeStr: '07:00', weekdayMask: 0x7f, property: 0, op: 1, edge: 0, value: 0 })
-const newAction = () => ({ entity: SRC, property: PROPERTY.POWER, action: ACTION.ON, value: 70, color: '#ffcc88' })
+const newTrigger = () => ({ kind: 1, entity: SRC, eventId: SYSTEM_EVENT_OPTIONS[0][0], timeStr: '07:00', weekdayMask: 0x7f, property: 0 })
+const newAction = () => ({ entity: SRC, property: PROPERTY.POWER, action: ACTION.ON, value: 70, color: '#ffcc88', branch: 0 })
 
 export default function AutomationForm({ id, automations, onClose }) {
   const s = useStore()
@@ -58,16 +58,14 @@ export default function AutomationForm({ id, automations, onClose }) {
   const toEntity = (v) => (v === SRC ? ENTITY_SOURCE : BigInt(v))
   const fromEntity = (e) => (e == null || BigInt(e) === ENTITY_SOURCE ? SRC : BigInt(e).toString())
   const triggerFromWire = (t) => ({
-    kind: t.kind,
+    // Legacy kind 2 (predicate in the trigger) is edited as "change of state":
+    // its predicate moves to the conditions below.
+    kind: Number(t.kind) === 2 ? 3 : t.kind,
     entity: fromEntity(t.entity),
     eventId: t.eventId,
     timeStr: minutesToHHMM(t.minutesOfDay ?? 420),
     weekdayMask: t.weekdayMask ?? 0x7f,
     property: t.property ?? 0,
-    op: t.op ?? 1,
-    edge: t.edge ?? 0,
-    value: t.value ?? 0,
-    value2: t.value2 ?? 0,
   })
   const actionFromWire = (w) => ({
     entity: fromEntity(w.entity),
@@ -75,6 +73,7 @@ export default function AutomationForm({ id, automations, onClose }) {
     action: w.action,
     value: w.valueKind === 2 ? 70 : (w.value ?? 70),
     color: w.valueKind === 2 ? xyToRgbHex((w.x ?? 0) * 65535, (w.y ?? 0) * 65535) : '#ffcc88',
+    branch: w.branch ?? 0,
   })
 
   const [enabled, setEnabled] = useState(existing ? !!existing.enabled : true)
@@ -83,9 +82,23 @@ export default function AutomationForm({ id, automations, onClose }) {
     existing?.triggers?.length ? existing.triggers.map(triggerFromWire) : [newTrigger()])
   const [actions, setActions] = useState(() =>
     existing?.actions?.length ? existing.actions.map(actionFromWire) : [newAction()])
-  const [conditions, setConditions] = useState(
-    existing ? existing.conditions.map((c) => ({ ...c, entity: fromEntity(c.entity) })) : [],
-  )
+  const [conditions, setConditions] = useState(() => {
+    const base = existing
+      ? (existing.conditions ?? []).map((c) => ({ ...c, entity: fromEntity(c.entity) }))
+      : []
+    if (!existing || (existing.triggers?.length ?? 0) !== 1) return base
+    for (const t of existing.triggers ?? []) {
+      if (Number(t.kind) !== 2 || !t.op || base.length >= MAX_CONDITIONS) continue
+      const entity = fromEntity(t.entity)
+      const duplicate = base.some((c) => c.entity === entity
+        && c.property === t.property
+        && Number(c.op) === Number(t.op)
+        && Number(c.value) === Number(t.value)
+        && Number(c.value2 ?? 0) === Number(t.value2 ?? 0))
+      if (!duplicate) base.push({ entity, property: t.property, op: t.op, value: t.value, value2: t.value2 ?? 0 })
+    }
+    return base
+  })
 
   if (ents.length === 0 && !existing) {
     return (
@@ -152,24 +165,25 @@ export default function AutomationForm({ id, automations, onClose }) {
       ? { kind: 1, minutesOfDay: hhmmToMinutes(t.timeStr), weekdayMask: t.weekdayMask }
       : Number(t.kind) === 0
         ? { kind: 0, entity: toEntity(t.entity), eventId: Number(t.eventId) }
-        : { kind: 2, entity: toEntity(t.entity), property: Number(t.property) || 0, op: Number(t.op) || 1, edge: Number(t.edge) || 0, value: Number(t.value) || 0, value2: Number(t.value2) || 0 }
+        : { kind: 3, entity: toEntity(t.entity), property: Number(t.property) || 0 }
 
   const toActionWire = (a) => {
     const shape = valueShapeOf(a.property)
+    const branch = Number(a.branch) || 0
     if (a.action === ACTION.SET && shape === 'color') {
       const { x, y } = rgbHexToXy(a.color)
-      return { entity: toEntity(a.entity), property: Number(a.property), action: Number(a.action), valueKind: COMMAND_VALUE.XY, x: x / 65535, y: y / 65535 }
+      return { entity: toEntity(a.entity), property: Number(a.property), action: Number(a.action), branch, valueKind: COMMAND_VALUE.XY, x: x / 65535, y: y / 65535 }
     }
     if (a.action === ACTION.SET && shape) {
-      return { entity: toEntity(a.entity), property: Number(a.property), action: Number(a.action), valueKind: COMMAND_VALUE.SCALAR, value: Number(a.value) || 0 }
+      return { entity: toEntity(a.entity), property: Number(a.property), action: Number(a.action), branch, valueKind: COMMAND_VALUE.SCALAR, value: Number(a.value) || 0 }
     }
-    return { entity: toEntity(a.entity), property: Number(a.property), action: Number(a.action), valueKind: COMMAND_VALUE.NONE }
+    return { entity: toEntity(a.entity), property: Number(a.property), action: Number(a.action), branch, valueKind: COMMAND_VALUE.NONE }
   }
 
   // Держим выбранную Entity триггера внутри допустимого набора его типа.
   useEffect(() => {
     setTriggers((ts) => ts.map((t) => {
-      const list = Number(t.kind) === 0 ? eventEntities : Number(t.kind) === 2 ? stateEntities : []
+      const list = Number(t.kind) === 0 ? eventEntities : Number(t.kind) === 3 ? stateEntities : []
       if (Number(t.kind) === 1 || list.length === 0) return t
       if (list.some((e) => e.id.toString() === t.entity)) return t
       return { ...t, entity: list[0].id.toString() }
@@ -274,27 +288,6 @@ export default function AutomationForm({ id, automations, onClose }) {
                     {propsOf(t.entity).map((o) => <option key={o.property} value={o.property}>{propertyName(o.property)}</option>)}
                   </select>
                 </Field>
-                <Field label="условие">
-                  <select value={t.op} onChange={(e) => updateTrigger(i, { op: Number(e.target.value) })}>
-                    {TRIGGER_OPS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                  </select>
-                </Field>
-                <Field label="значение">
-                  {Number(t.op) === 8 ? (
-                    <span className="af-num">
-                      <input className="ep" type="number" step="any" value={t.value} onChange={(e) => updateTrigger(i, { value: e.target.value })} />
-                      <span className="muted">…</span>
-                      <input className="ep" type="number" step="any" value={t.value2 ?? 0} onChange={(e) => updateTrigger(i, { value2: e.target.value })} />
-                    </span>
-                  ) : (
-                    <input className="ep" type="number" step="any" value={t.value} onChange={(e) => updateTrigger(i, { value: e.target.value })} />
-                  )}
-                </Field>
-                <Field label="реакция">
-                  <select value={t.edge} onChange={(e) => updateTrigger(i, { edge: Number(e.target.value) })}>
-                    {TRIGGER_EDGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                  </select>
-                </Field>
               </>
             )}
             {triggers.length > 1 && <button type="button" className="ghost danger af-del" onClick={() => setTriggers((ts) => ts.filter((_, j) => j !== i))}>✕</button>}
@@ -324,6 +317,11 @@ export default function AutomationForm({ id, automations, onClose }) {
               <Field label="действие">
                 <select value={a.action} onChange={(e) => updateAction(i, { action: Number(e.target.value) })}>
                   {acts.map((x) => <option key={x} value={x}>{actionName(x)}</option>)}
+                </select>
+              </Field>
+              <Field label="ветка">
+                <select value={a.branch ?? 0} onChange={(e) => updateAction(i, { branch: Number(e.target.value) })}>
+                  {ACTION_BRANCHES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
               </Field>
               {a.action === ACTION.SET && shape === 'color' && (
@@ -399,5 +397,5 @@ export default function AutomationForm({ id, automations, onClose }) {
 // Минимальная валидация: у каждого триггера STATE должно быть свойство, EVENT — событие.
 function triggerListInvalid(triggers) {
   if (triggers.length === 0) return true
-  return triggers.some((t) => (Number(t.kind) === 2 && !t.property) || (Number(t.kind) === 0 && !t.eventId))
+  return triggers.some((t) => (Number(t.kind) === 3 && !t.property) || (Number(t.kind) === 0 && !t.eventId))
 }

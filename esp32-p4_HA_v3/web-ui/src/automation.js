@@ -7,7 +7,7 @@ export { PROPERTY, ACTION, EVENT, propertyName, actionName, eventName }
 export const TRIGGER_KINDS = [
   [0, 'Событие устройства'],
   [1, 'Время'],
-  [2, 'Состояние'],
+  [3, 'Изменение состояния'],
 ]
 
 // Операторы STATE-триггера и условий (ha_condition_op_t).
@@ -19,6 +19,10 @@ export const CONDITION_OPS = [
 ]
 export const TRIGGER_EDGES = [
   [0, 'любое изменение'], [1, 'стало истинно'], [2, 'стало ложно'],
+]
+// Ветка действия: 0 — при выполненных условиях, 1 — иначе.
+export const ACTION_BRANCHES = [
+  [0, 'если условие истинно'], [1, 'иначе'],
 ]
 
 export const WEEKDAY_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
@@ -68,6 +72,9 @@ export function describeTrigger(t, nameOf) {
   if (t.kind === 0) {
     return `${who} · ${eventName(t.eventId)}`
   }
+  if (t.kind === 3) {
+    return `${who}: изменение ${propertyName(t.property)}`
+  }
   const value = t.op === 8 ? `${t.value}…${t.value2}` : t.value
   return `${who}: ${propertyName(t.property)} ${label(TRIGGER_OPS, t.op)} ${value} (${label(TRIGGER_EDGES, t.edge)})`
 }
@@ -81,5 +88,6 @@ export function describeCondition(c, nameOf) {
 export function describeAction(a, nameOf) {
   const suffix =
     a.valueKind === 1 ? ` ${a.value}` : a.valueKind === 2 ? ` xy ${Number(a.x).toFixed(2)},${Number(a.y).toFixed(2)}` : ''
-  return `${nameOfOr(a.entity, nameOf)}: ${propertyName(a.property)} · ${actionName(a.action)}${suffix}`
+  const branch = Number(a.branch) === 1 ? 'иначе: ' : ''
+  return `${branch}${nameOfOr(a.entity, nameOf)}: ${propertyName(a.property)} · ${actionName(a.action)}${suffix}`
 }

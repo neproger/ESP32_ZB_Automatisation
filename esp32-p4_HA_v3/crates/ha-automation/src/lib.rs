@@ -2,6 +2,9 @@
 //! triggers). It does not know transports: it turns canonical state/events into
 //! canonical commands, and the HA layer submits them.
 //!
+//! V3 treats triggers as event sources: `CHANGE` fires on any updated property,
+//! conditions are the rule's `if`, and each action carries a then/else branch.
+//!
 //! Rule layout is the V2 `ha_rule_t` POD (456 bytes, little-endian, explicit
 //! offsets from `ha_model/ha_rule.h`).
 
@@ -11,9 +14,10 @@ pub use task::start;
 
 use ha_domain::canonical::{
     AbiResult, CanonicalCommand, CommandValue, EntityId, PropertyId, RuleCommandValue, RuleRecord,
-    ENTITY_ID_SOURCE, RULE_ACTIONS_OFFSET, RULE_ACTION_COUNT_OFFSET, RULE_ACTION_LEN,
+    ACTION_OFF, ACTION_ON, ENTITY_ID_SOURCE, PROPERTY_POWER, RULE_ACTIONS_OFFSET,
+    RULE_ACTION_BRANCH_ELSE, RULE_ACTION_COUNT_OFFSET, RULE_ACTION_LEN,
     RULE_CONDITIONS_COUNT_OFFSET, RULE_CONDITIONS_OFFSET, RULE_CONDITION_LEN, RULE_RECORD_LEN,
-    RULE_TRIGGERS_OFFSET, RULE_TRIGGER_COUNT_OFFSET, RULE_TRIGGER_LEN,
+    RULE_TRIGGERS_OFFSET, RULE_TRIGGER_COUNT_OFFSET, RULE_TRIGGER_KIND_CHANGE, RULE_TRIGGER_LEN,
 };
 use ha_domain::Value;
 
@@ -62,6 +66,7 @@ struct Action {
     property: u32,
     action: u32,
     value: CommandValue,
+    branch: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -108,6 +113,9 @@ pub struct RuleEngine {
     index: [IndexEntry; MAX_INDEX],
     index_count: usize,
     cache: [Option<Cached>; CACHE_MAX],
+    /// Rule slots already fired for the current state update: several triggers
+    /// of one rule must not run its actions twice.
+    fired: Vec<u16>,
 }
 
 impl Default for RuleEngine {
@@ -123,6 +131,7 @@ impl RuleEngine {
             index: [IndexEntry::EMPTY; MAX_INDEX],
             index_count: 0,
             cache: [None; CACHE_MAX],
+            fired: Vec::with_capacity(32),
         }
     }
 
@@ -137,6 +146,7 @@ impl RuleEngine {
             std::ptr::addr_of_mut!((*ptr).index).write([IndexEntry::EMPTY; MAX_INDEX]);
             std::ptr::addr_of_mut!((*ptr).index_count).write(0);
             std::ptr::addr_of_mut!((*ptr).cache).write([None; CACHE_MAX]);
+            std::ptr::addr_of_mut!((*ptr).fired).write(Vec::with_capacity(32));
             boxed.assume_init()
         }
     }
@@ -145,6 +155,7 @@ impl RuleEngine {
         self.rules.clear();
         self.index_count = 0;
         self.cache = [None; CACHE_MAX];
+        self.fired.clear();
     }
 
     /// Adds a decoded rule; call `build_index` after the last add.
@@ -222,8 +233,12 @@ impl RuleEngine {
         }
         let (known, previous) = self.cache_previous(entity, property);
         self.cache_put(entity, property, value);
+        self.fired.clear();
         for entry in self.index[..self.index_count].iter().copied() {
-            if entry.kind != TRIGGER_STATE || entry.property != property {
+            if entry.property != property {
+                continue;
+            }
+            if entry.kind != TRIGGER_STATE && entry.kind != RULE_TRIGGER_KIND_CHANGE {
                 continue;
             }
             if entry.entity != ENTITY_ID_SOURCE && entry.entity != entity {
@@ -235,7 +250,13 @@ impl RuleEngine {
             let Some(trigger) = rule.triggers[usize::from(entry.trigger)] else {
                 continue;
             };
-            if state_matches(&trigger, entity, property, value, known, previous) {
+            if entry.kind == RULE_TRIGGER_KIND_CHANGE
+                || state_matches(&trigger, entity, property, value, known, previous)
+            {
+                if self.fired.contains(&entry.rule) {
+                    continue;
+                }
+                self.fired.push(entry.rule);
                 self.fire(&entry, entity, state, emit);
             }
         }
@@ -277,13 +298,23 @@ impl RuleEngine {
         let Some(rule) = self.rules.get(usize::from(entry.rule)) else {
             return;
         };
-        if !conditions_pass(rule, source, state) {
-            return;
-        }
+        let conditions = conditions_pass(rule, source, state);
+        log::debug!(
+            "automation: fire rule={} conditions={conditions:?}",
+            entry.rule
+        );
         let Some(trigger) = rule.triggers[usize::from(entry.trigger)] else {
             return;
         };
         for action in rule.actions[..rule.action_count].iter().flatten() {
+            let run = match conditions {
+                Some(true) => action.branch != RULE_ACTION_BRANCH_ELSE,
+                Some(false) => action.branch == RULE_ACTION_BRANCH_ELSE,
+                None => false,
+            };
+            if !run {
+                continue;
+            }
             let target = resolve(action.entity, source);
             if target == 0 || target == ENTITY_ID_SOURCE {
                 continue;
@@ -291,13 +322,19 @@ impl RuleEngine {
             if action.property == 0 || action.action == 0 {
                 continue;
             }
-            // Loop guard: a state rule that writes the trigger's own property
-            // would immediately trigger itself again.
-            if trigger.kind == TRIGGER_STATE {
+            // Loop guard: a state/change rule that writes the trigger's own
+            // property would immediately trigger itself again.
+            if trigger.kind == TRIGGER_STATE || trigger.kind == RULE_TRIGGER_KIND_CHANGE {
                 let trigger_target = resolve(trigger.entity, source);
                 if target == trigger_target && action.property == trigger.property {
                     continue;
                 }
+            }
+            // Some devices reboot/blink when they receive ON while already on.
+            // The last reported state is the only truth available here, so skip
+            // an ON/OFF that would not change it; unknown state still sends.
+            if action_is_redundant(action, target, state) {
+                continue;
             }
             emit(CanonicalCommand {
                 entity: target,
@@ -377,6 +414,7 @@ impl Rule {
                 property: action.reference.property,
                 action: u32::from(action.action),
                 value: command_value(action.value),
+                branch: action.branch,
             });
         }
         let mut conditions = [None; 4];
@@ -443,25 +481,60 @@ pub fn decode_rule(record: &[u8]) -> AbiResult<RuleRecord> {
 pub fn set_enabled(record: &[u8], enabled: bool) -> AbiResult<[u8; RULE_RECORD_LEN]> {
     ha_domain::canonical::set_rule_enabled(record, enabled)
 }
-fn conditions_pass(rule: &Rule, source: EntityId, state: &dyn StateSource) -> bool {
+/// A device should not be told ON/OFF when the last report already says so;
+/// some firmwares blink off/on on a repeated ON.
+fn action_is_redundant(action: &Action, target: EntityId, state: &dyn StateSource) -> bool {
+    if action.property != PROPERTY_POWER {
+        return false;
+    }
+    let Some(actual) = state.state(target, action.property) else {
+        return false;
+    };
+    match action.action {
+        ACTION_ON => actual != 0.0,
+        ACTION_OFF => actual == 0.0,
+        _ => false,
+    }
+}
+
+/// `None` means at least one condition could not be evaluated; neither branch
+/// runs, so a missing sensor never turns into an accidental "else".
+fn conditions_pass(rule: &Rule, source: EntityId, state: &dyn StateSource) -> Option<bool> {
+    let mut all = true;
+    let mut unknown = false;
     for condition in rule.conditions[..rule.condition_count].iter().flatten() {
         let entity = resolve(condition.entity, source);
         if entity == 0 {
-            return false;
+            unknown = true;
+            continue;
         }
         let Some(actual) = state.state(entity, condition.property) else {
-            return false;
+            unknown = true;
+            continue;
         };
-        if !compare(
+        let holds = compare(
             condition.op,
             f64::from(condition.value),
             f64::from(condition.value2),
             actual,
-        ) {
-            return false;
+        );
+        log::debug!(
+            "automation: condition actual={actual} op={} value={} value2={} holds={holds}",
+            condition.op,
+            condition.value,
+            condition.value2
+        );
+        if !holds {
+            all = false;
         }
     }
-    true
+    if !all {
+        Some(false)
+    } else if unknown {
+        None
+    } else {
+        Some(true)
+    }
 }
 
 fn state_matches(
@@ -540,8 +613,8 @@ mod tests {
     use super::*;
     use ha_domain::canonical::{
         AbiError, RuleAction, RuleCommandValue, RuleCompare, RuleCondition, RuleRef, RuleTrigger,
-        ACTION_ON, PROPERTY_BRIGHTNESS, PROPERTY_POWER, PROPERTY_TEMPERATURE,
-        RULE_ACTION_RESERVED_OFFSET,
+        ACTION_OFF, ACTION_ON, PROPERTY_BRIGHTNESS, PROPERTY_POWER, PROPERTY_TEMPERATURE,
+        RULE_ACTION_BRANCH_OFFSET, RULE_ACTION_RESERVED_OFFSET,
         RULE_ACTION_VALUE_OFFSET, RULE_COMMAND_KIND_OFFSET, RULE_CONDITION_RESERVED_OFFSET,
         RULE_ENABLED_OFFSET, RULE_RESERVED_OFFSET, RULE_TRIGGER_EDGE_OFFSET,
         RULE_TRIGGER_RESERVED_OFFSET,
@@ -568,6 +641,7 @@ mod tests {
             },
             value: RuleCommandValue::Scalar(Value::u32(70)),
             action: ACTION_ON as u8,
+            branch: 0,
         };
         let condition = RuleCondition {
             reference: RuleRef {
@@ -601,6 +675,17 @@ mod tests {
         let bytes = record.encode().unwrap();
         let decoded = decode_rule(&bytes).unwrap();
         assert_eq!(decoded, record);
+    }
+
+    #[test]
+    fn action_branch_roundtrips_and_rejects_unknown() {
+        let mut record = canonical_record();
+        record.actions[0].branch = RULE_ACTION_BRANCH_ELSE;
+        let bytes = record.encode().unwrap();
+        assert_eq!(decode_rule(&bytes).unwrap().actions[0].branch, RULE_ACTION_BRANCH_ELSE);
+        let mut bad = bytes;
+        bad[RULE_ACTIONS_OFFSET + RULE_ACTION_BRANCH_OFFSET] = 2;
+        assert_eq!(decode_rule(&bad), Err(AbiError::InvalidKind));
     }
 
     #[test]
@@ -779,6 +864,14 @@ mod tests {
             self
         }
 
+        fn branch(mut self, branch: u8) -> Self {
+            if self.actions > 0 {
+                let base = 128 + (self.actions - 1) * 32;
+                self.record[base + 29] = branch;
+            }
+            self
+        }
+
         fn condition(mut self, entity: u64, property: u32, op: u8, value: f32) -> Self {
             let base = 256 + self.conditions * 32;
             let r = &mut self.record;
@@ -894,6 +987,168 @@ mod tests {
             true,
             20.5
         ));
+    }
+
+    #[test]
+    fn change_trigger_fires_on_any_value() {
+        let rule = RuleBuilder::new()
+            .trigger(
+                RULE_TRIGGER_KIND_CHANGE,
+                50,
+                0,
+                PROPERTY_TEMPERATURE,
+                0,
+                0,
+                0.0,
+                0,
+                0,
+            )
+            .action(100, PROPERTY_POWER, ACTION_ON)
+            .build();
+        let mut engine = engine(&rule);
+        let state = Values::default();
+        let mut actions = Vec::new();
+        engine.on_state(50, PROPERTY_TEMPERATURE, 10.0, &state, &mut |command| {
+            actions.push(command)
+        });
+        engine.on_state(50, PROPERTY_TEMPERATURE, 30.0, &state, &mut |command| {
+            actions.push(command)
+        });
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0].action, ACTION_ON);
+    }
+
+    #[test]
+    fn redundant_power_on_is_skipped() {
+        let rule = RuleBuilder::new()
+            .trigger(
+                RULE_TRIGGER_KIND_CHANGE,
+                50,
+                0,
+                PROPERTY_TEMPERATURE,
+                0,
+                0,
+                0.0,
+                0,
+                0,
+            )
+            .action(100, PROPERTY_POWER, ACTION_ON)
+            .build();
+        let mut engine = engine(&rule);
+        let mut values = Values::default();
+        values.0.insert((100, PROPERTY_POWER), 1.0);
+        let mut actions = Vec::new();
+        engine.on_state(50, PROPERTY_TEMPERATURE, 45.0, &values, &mut |command| {
+            actions.push(command)
+        });
+        assert!(actions.is_empty());
+        values.0.insert((100, PROPERTY_POWER), 0.0);
+        engine.on_state(50, PROPERTY_TEMPERATURE, 44.0, &values, &mut |command| {
+            actions.push(command)
+        });
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action, ACTION_ON);
+    }
+
+    #[test]
+    fn two_change_triggers_fire_actions_once() {
+        let rule = RuleBuilder::new()
+            .trigger(
+                RULE_TRIGGER_KIND_CHANGE,
+                50,
+                0,
+                PROPERTY_TEMPERATURE,
+                0,
+                0,
+                0.0,
+                0,
+                0,
+            )
+            .trigger(
+                RULE_TRIGGER_KIND_CHANGE,
+                50,
+                0,
+                PROPERTY_TEMPERATURE,
+                0,
+                0,
+                0.0,
+                0,
+                0,
+            )
+            .action(100, PROPERTY_POWER, ACTION_ON)
+            .build();
+        let mut engine = engine(&rule);
+        let state = Values::default();
+        let mut actions = Vec::new();
+        engine.on_state(50, PROPERTY_TEMPERATURE, 18.0, &state, &mut |command| {
+            actions.push(command)
+        });
+        assert_eq!(actions.len(), 1);
+    }
+
+    #[test]
+    fn else_action_runs_when_conditions_fail() {
+        let rule = RuleBuilder::new()
+            .trigger(
+                RULE_TRIGGER_KIND_CHANGE,
+                50,
+                0,
+                PROPERTY_TEMPERATURE,
+                0,
+                0,
+                0.0,
+                0,
+                0,
+            )
+            .condition(50, PROPERTY_TEMPERATURE, 4, 20.0)
+            .action(100, PROPERTY_POWER, ACTION_ON)
+            .action(100, PROPERTY_POWER, ACTION_OFF)
+            .branch(RULE_ACTION_BRANCH_ELSE)
+            .build();
+        let mut engine = engine(&rule);
+        let mut values = Values::default();
+        let mut actions = Vec::new();
+        values.0.insert((50, PROPERTY_TEMPERATURE), 18.0);
+        engine.on_state(50, PROPERTY_TEMPERATURE, 18.0, &values, &mut |command| {
+            actions.push(command)
+        });
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action, ACTION_ON);
+        actions.clear();
+        values.0.insert((50, PROPERTY_TEMPERATURE), 22.0);
+        engine.on_state(50, PROPERTY_TEMPERATURE, 22.0, &values, &mut |command| {
+            actions.push(command)
+        });
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action, ACTION_OFF);
+    }
+
+    #[test]
+    fn unknown_condition_runs_no_branch() {
+        let rule = RuleBuilder::new()
+            .trigger(
+                RULE_TRIGGER_KIND_CHANGE,
+                50,
+                0,
+                PROPERTY_TEMPERATURE,
+                0,
+                0,
+                0.0,
+                0,
+                0,
+            )
+            .condition(50, PROPERTY_TEMPERATURE, 4, 20.0)
+            .action(100, PROPERTY_POWER, ACTION_ON)
+            .action(100, PROPERTY_POWER, ACTION_OFF)
+            .branch(RULE_ACTION_BRANCH_ELSE)
+            .build();
+        let mut engine = engine(&rule);
+        let state = Values::default();
+        let mut actions = Vec::new();
+        engine.on_state(50, PROPERTY_TEMPERATURE, 18.0, &state, &mut |command| {
+            actions.push(command)
+        });
+        assert!(actions.is_empty());
     }
 
     #[test]

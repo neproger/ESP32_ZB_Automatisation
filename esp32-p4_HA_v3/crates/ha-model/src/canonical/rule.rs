@@ -245,6 +245,7 @@ pub struct RuleAction {
     pub reference: RuleRef,
     pub value: RuleCommandValue,
     pub action: u8,
+    pub branch: u8,
 }
 
 impl RuleAction {
@@ -252,6 +253,7 @@ impl RuleAction {
         reference: RuleRef::EMPTY,
         value: RuleCommandValue::None,
         action: 0,
+        branch: RULE_ACTION_BRANCH_THEN,
     };
 
     pub fn encode(self) -> AbiResult<[u8; RULE_ACTION_LEN]> {
@@ -261,6 +263,7 @@ impl RuleAction {
         out[RULE_ACTION_VALUE_OFFSET..RULE_ACTION_VALUE_OFFSET + RULE_COMMAND_VALUE_LEN]
             .copy_from_slice(&self.value.encode()?);
         out[RULE_ACTION_ACTION_OFFSET] = self.action;
+        out[RULE_ACTION_BRANCH_OFFSET] = self.branch;
         Ok(out)
     }
 
@@ -268,11 +271,11 @@ impl RuleAction {
         if bytes.len() != RULE_ACTION_LEN {
             return Err(AbiError::InvalidSize);
         }
-        abi_require_zero(
-            bytes,
-            RULE_ACTION_RESERVED_OFFSET,
-            RULE_ACTION_LEN - RULE_ACTION_RESERVED_OFFSET,
-        )?;
+        let branch = bytes[RULE_ACTION_BRANCH_OFFSET];
+        if branch > RULE_ACTION_BRANCH_ELSE {
+            return Err(AbiError::InvalidKind);
+        }
+        abi_require_zero(bytes, RULE_ACTION_RESERVED_OFFSET, RULE_ACTION_RESERVED_LEN)?;
         Ok(Self {
             reference: RuleRef::decode(
                 &bytes[RULE_ACTION_REF_OFFSET..RULE_ACTION_REF_OFFSET + RULE_REF_LEN],
@@ -281,6 +284,7 @@ impl RuleAction {
                 &bytes[RULE_ACTION_VALUE_OFFSET..RULE_ACTION_VALUE_OFFSET + RULE_COMMAND_VALUE_LEN],
             )?,
             action: bytes[RULE_ACTION_ACTION_OFFSET],
+            branch,
         })
     }
 }

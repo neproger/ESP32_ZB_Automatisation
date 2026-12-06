@@ -84,6 +84,7 @@ function decodeAction(dv, o) {
     entity: dv.getBigUint64(o, true),
     property: dv.getInt32(o + 8, true),
     action: dv.getUint8(o + 28),
+    branch: dv.getUint8(o + 29),
     valueKind: dv.getInt32(o + 16, true),
   }
   if (a.valueKind === 1) {

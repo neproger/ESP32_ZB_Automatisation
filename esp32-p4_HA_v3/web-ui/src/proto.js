@@ -294,9 +294,11 @@ export function automationRemove(id) {
 //   triggers[4](32 each)@0   {entity u64, event_id i32@8, property i32@12, value f32@16,
 //                             value2 f32@20, minutes_of_day u16@24, kind u8@26, op u8@27,
 //                             edge u8@28, weekday_mask u8@29, reserved[2]@30}
+//                             kind: 0 event, 1 time, 2 legacy state(op/edge),
+//                             3 change (fires on any update; op/edge ignored)
 //   actions[4](32 each)@128  {ref(16){entity u64, property i32@8, reserved u32@12},
 //                             value(12)@16 {kind i32, scalar{i32 kind@+4, f32 value@+8} | xy{f32 x@+4,y@+8}},
-//                             action u8@28, reserved[3]@29}
+//                             action u8@28, branch u8@29 (0=then, 1=else), reserved[2]@30}
 //   conditions[4](32 each)@256 {ref(16), cmp{op u8@16, reserved[3], value f32@20, value2 f32@24}, reserved u32@28}
 //   enabled u8@384, trigger_count u8@385, action_count u8@386, conditions_count u8@387, reserved[4]@388,
 //   name[64]@392
@@ -319,9 +321,10 @@ const RULE_SIZE = 456
 
 function encodeTrigger(dv, o, t) {
   const kind = Number(t.kind) || 0
-  dv.setBigUint64(o, kind === 0 || kind === 2 ? BigInt(t.entity ?? ENTITY_SOURCE) : 0n, true)
+  const state = kind === 2 || kind === 3
+  dv.setBigUint64(o, kind === 0 || state ? BigInt(t.entity ?? ENTITY_SOURCE) : 0n, true)
   dv.setInt32(o + 8, kind === 0 ? Number(t.eventId) || 0 : 0, true)
-  dv.setInt32(o + 12, kind === 2 ? Number(t.property) || 0 : 0, true)
+  dv.setInt32(o + 12, state ? Number(t.property) || 0 : 0, true)
   dv.setFloat32(o + 16, kind === 2 ? Number(t.value) || 0 : 0, true)
   dv.setFloat32(o + 20, kind === 2 ? Number(t.value2) || 0 : 0, true)
   dv.setUint16(o + 24, kind === 1 ? Number(t.minutesOfDay) || 0 : 0, true)
@@ -345,6 +348,7 @@ function encodeAction(dv, o, a) {
     dv.setFloat32(v + 8, Number(a.y) || 0, true)
   }
   dv.setUint8(o + 28, Number(a.action) || 0)
+  dv.setUint8(o + 29, Number(a.branch) || 0)
 }
 
 function encodeRule(dv, base, rule) {

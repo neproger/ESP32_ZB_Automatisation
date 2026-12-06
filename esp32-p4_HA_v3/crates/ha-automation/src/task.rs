@@ -342,6 +342,7 @@ mod tests {
                 },
                 value: RuleCommandValue::None,
                 action: ACTION_ON as u8,
+                branch: 0,
             },
         )
     }
@@ -367,6 +368,7 @@ mod tests {
                 },
                 value: RuleCommandValue::Scalar(Value::u32(70)),
                 action: ACTION_ON as u8,
+                branch: 0,
             },
         )
     }
