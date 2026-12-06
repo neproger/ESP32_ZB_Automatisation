@@ -11,9 +11,9 @@ use zigbee_devices::{ConfigRun, RunOptions};
 use zigbee_exec::Executor;
 
 const FIRST_APP_ENDPOINT: u8 = 1;
-// 5: force bind/report again after a device lost its reporting configuration
-// (reflash/rejoin) while the gateway still had it marked as configured.
-const STANDARD_CONFIG_VERSION: u16 = 5;
+// Bump when the bind/report plan changes. 6 adds HS color attributes, which
+// many lamps report instead of XY.
+const STANDARD_CONFIG_VERSION: u16 = 6;
 const COOLDOWN_MS: u64 = 30_000;
 const COOLDOWN_SLOTS: usize = crate::store::MAX_DEVICES;
 const REFRESH_SLOTS: usize = crate::store::MAX_DEVICES;
@@ -158,9 +158,50 @@ fn standard_steps(
                 &mut steps,
                 ep,
                 zigbee_devices::standard::COLOR,
-                &[0x0007, 0x0003, 0x0004],
+                &[0x0000, 0x0001, 0x0003, 0x0004, 0x0007, 0x0008],
             );
             if configure {
+                // HS and XY are both valid color representations; lamps differ.
+                push_report(
+                    &mut steps,
+                    ep,
+                    zigbee_devices::standard::COLOR,
+                    0x0000,
+                    0x20,
+                    0,
+                    254,
+                    1,
+                );
+                push_report(
+                    &mut steps,
+                    ep,
+                    zigbee_devices::standard::COLOR,
+                    0x0001,
+                    0x20,
+                    0,
+                    254,
+                    1,
+                );
+                push_report(
+                    &mut steps,
+                    ep,
+                    zigbee_devices::standard::COLOR,
+                    0x0003,
+                    0x21,
+                    0,
+                    65534,
+                    1,
+                );
+                push_report(
+                    &mut steps,
+                    ep,
+                    zigbee_devices::standard::COLOR,
+                    0x0004,
+                    0x21,
+                    0,
+                    65534,
+                    1,
+                );
                 push_report(
                     &mut steps,
                     ep,
@@ -175,20 +216,10 @@ fn standard_steps(
                     &mut steps,
                     ep,
                     zigbee_devices::standard::COLOR,
-                    0x0003,
-                    0x21,
-                    1,
-                    3600,
-                    1,
-                );
-                push_report(
-                    &mut steps,
-                    ep,
-                    zigbee_devices::standard::COLOR,
-                    0x0004,
-                    0x21,
-                    1,
-                    3600,
+                    0x0008,
+                    0x30,
+                    0,
+                    2,
                     1,
                 );
             }

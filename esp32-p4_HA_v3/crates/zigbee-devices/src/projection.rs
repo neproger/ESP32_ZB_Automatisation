@@ -218,37 +218,38 @@ pub fn canonical_states(
         Update::Property { property, value } if *property == properties::COLOR => {
             if let Value::Color(color) = value {
                 match color {
-                    ColorValue::Xy {
-                        x: Some(x),
-                        y: Some(y),
-                    } => {
-                        states[0] = Some(StateUpdate {
-                            entity,
-                            property: PROPERTY_COLOR_X,
-                            value: DomainValue::f32(*x),
-                        });
-                        states[1] = Some(StateUpdate {
-                            entity,
-                            property: PROPERTY_COLOR_Y,
-                            value: DomainValue::f32(*y),
-                        });
+                    ColorValue::Xy { x, y } => {
+                        if let Some(x) = x {
+                            states[0] = Some(StateUpdate {
+                                entity,
+                                property: PROPERTY_COLOR_X,
+                                value: DomainValue::f32(*x),
+                            });
+                        }
+                        if let Some(y) = y {
+                            states[1] = Some(StateUpdate {
+                                entity,
+                                property: PROPERTY_COLOR_Y,
+                                value: DomainValue::f32(*y),
+                            });
+                        }
                     }
-                    ColorValue::Hs {
-                        hue: Some(hue),
-                        saturation: Some(saturation),
-                    } => {
-                        states[0] = Some(StateUpdate {
-                            entity,
-                            property: PROPERTY_COLOR_HUE,
-                            value: DomainValue::f32(*hue),
-                        });
-                        states[1] = Some(StateUpdate {
-                            entity,
-                            property: PROPERTY_COLOR_SATURATION,
-                            value: DomainValue::f32(*saturation),
-                        });
+                    ColorValue::Hs { hue, saturation } => {
+                        if let Some(hue) = hue {
+                            states[0] = Some(StateUpdate {
+                                entity,
+                                property: PROPERTY_COLOR_HUE,
+                                value: DomainValue::f32(*hue),
+                            });
+                        }
+                        if let Some(saturation) = saturation {
+                            states[1] = Some(StateUpdate {
+                                entity,
+                                property: PROPERTY_COLOR_SATURATION,
+                                value: DomainValue::f32(*saturation),
+                            });
+                        }
                     }
-                    _ => {}
                 }
             }
             None
@@ -458,6 +459,21 @@ mod tests {
         );
         assert_eq!(states[0].unwrap().value.as_f32().unwrap(), 0.5);
         assert_eq!(states[1].unwrap().value.as_f32().unwrap(), 0.25);
+
+        // HS frames may carry only one axis; the other must stay unset.
+        let (states, _) = canonical_states(
+            entity,
+            &Update::Property {
+                property: properties::COLOR,
+                value: Value::Color(ColorValue::Hs {
+                    hue: Some(120.0),
+                    saturation: None,
+                }),
+            },
+        );
+        assert_eq!(states[0].unwrap().property, PROPERTY_COLOR_HUE);
+        assert_eq!(states[0].unwrap().value.as_f32().unwrap(), 120.0);
+        assert!(states[1].is_none());
     }
 
     #[test]

@@ -69,14 +69,14 @@ impl Confirmed {
     }
 }
 
-/// Standard attribute(s) backing a canonical property. Color accepts either
-/// XY attribute; all of them must be confirmed for that endpoint.
+/// Standard attribute(s) backing a canonical property. Color accepts HS or
+/// XY attributes; any confirmed representation makes the capability usable.
 pub fn property_attributes(property: PropertyId) -> Option<(u16, &'static [u16])> {
     Some(match property {
         PROPERTY_POWER => (ONOFF, &[0x0000]),
         PROPERTY_BRIGHTNESS => (LEVEL, &[0x0000]),
         PROPERTY_COLOR_TEMPERATURE => (COLOR, &[0x0007]),
-        PROPERTY_COLOR => (COLOR, &[0x0003, 0x0004]),
+        PROPERTY_COLOR => (COLOR, &[0x0000, 0x0001, 0x0003, 0x0004]),
         PROPERTY_BATTERY_PERCENT => (POWER_CONFIG, &[0x0021]),
         PROPERTY_BATTERY_VOLTAGE => (POWER_CONFIG, &[0x0020]),
         PROPERTY_TEMPERATURE => (TEMPERATURE, &[0x0000]),
@@ -93,7 +93,7 @@ pub fn attribute_property(cluster: u16, attribute: u16) -> Option<PropertyId> {
         (ONOFF, 0x0000) => PROPERTY_POWER,
         (LEVEL, 0x0000) => PROPERTY_BRIGHTNESS,
         (COLOR, 0x0007) => PROPERTY_COLOR_TEMPERATURE,
-        (COLOR, 0x0003) | (COLOR, 0x0004) => PROPERTY_COLOR,
+        (COLOR, 0x0000) | (COLOR, 0x0001) | (COLOR, 0x0003) | (COLOR, 0x0004) => PROPERTY_COLOR,
         (POWER_CONFIG, 0x0021) => PROPERTY_BATTERY_PERCENT,
         (POWER_CONFIG, 0x0020) => PROPERTY_BATTERY_VOLTAGE,
         (TEMPERATURE, 0x0000) => PROPERTY_TEMPERATURE,

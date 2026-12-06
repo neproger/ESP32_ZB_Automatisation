@@ -126,17 +126,27 @@ unsafe fn build_color_widget(
     lv_obj_set_style_bg_opa(swatch, 255, 0);
     lv_obj_set_scrollable(swatch, false);
 
-    let x = read_state(domain, entity, PROPERTY_COLOR_X)
-        .as_ref()
-        .and_then(numeric)
-        .unwrap_or(0.25);
-    let y = read_state(domain, entity, PROPERTY_COLOR_Y)
-        .as_ref()
-        .and_then(numeric)
-        .unwrap_or(0.33);
+    let read = |property| {
+        read_state(domain, entity, property)
+            .as_ref()
+            .and_then(numeric)
+    };
+    let (x, y) = match (read(PROPERTY_COLOR_X), read(PROPERTY_COLOR_Y)) {
+        (Some(x), Some(y)) => (x, y),
+        _ => match (
+            read(PROPERTY_COLOR_HUE),
+            read(PROPERTY_COLOR_SATURATION),
+        ) {
+            (Some(hue), Some(sat)) => {
+                let (r, g, b) = hsv_to_rgb8(hue, sat / 100.0, 1.0);
+                rgb8_to_xy(r, g, b)
+            }
+            _ => (0.25, 0.33),
+        },
+    };
     let (r, g, b) = xy_to_rgb8(x, y);
     lv_obj_set_style_bg_color(swatch, color(rgb_hex(r, g, b)), 0);
-    let (hue, sat, _) = rgb8_to_hsv(r, g, b);
+    let (hue_value, sat_value, _) = rgb8_to_hsv(r, g, b);
 
     let hue_row = widget_row(column, "Оттенок");
     let (hue_slider, hue_label) = slider_control(
@@ -144,8 +154,8 @@ unsafe fn build_color_widget(
         190,
         0,
         359,
-        hue.round() as i32,
-        &format!("{}°", hue.round() as i32),
+        hue_value.round() as i32,
+        &format!("{}°", hue_value.round() as i32),
     );
 
     let sat_row = widget_row(column, "Насыщенность");
@@ -154,8 +164,8 @@ unsafe fn build_color_widget(
         160,
         0,
         100,
-        (sat * 100.0).round() as i32,
-        &format!("{} %", (sat * 100.0).round() as i32),
+        (sat_value * 100.0).round() as i32,
+        &format!("{} %", (sat_value * 100.0).round() as i32),
     );
 
     for slider in [hue_slider, sat_slider] {
@@ -196,6 +206,8 @@ unsafe fn build_color_widget(
         sat_label,
         x,
         y,
+        hue_value,
+        sat_value,
     });
 }
 

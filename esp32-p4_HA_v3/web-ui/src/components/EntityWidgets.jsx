@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { store } from '../store.js'
 import { propertyCommand } from '../proto.js'
-import { rgbHexToXy, xyToRgbHex } from '../color.js'
+import { hsToRgbHex, rgbHexToXy, xyToRgbHex } from '../color.js'
 import { PROPERTY, ACTION, propertyName, propertyWidget, propertyUnit } from '../semantics.js'
 import Switch from './Switch.jsx'
 
@@ -58,7 +58,13 @@ function LevelSlider({ entity, property, label, unit, min, max, step = 1, fallba
 function ColorPicker({ entity }) {
   const x = sem(entity, PROPERTY.COLOR_X)
   const y = sem(entity, PROPERTY.COLOR_Y)
-  const current = x != null && y != null ? xyToRgbHex(x * 65535, y * 65535) : '#ffffff'
+  const hue = sem(entity, PROPERTY.COLOR_HUE)
+  const saturation = sem(entity, PROPERTY.COLOR_SATURATION)
+  const current = x != null && y != null
+    ? xyToRgbHex(x * 65535, y * 65535)
+    : hue != null && saturation != null
+      ? hsToRgbHex(hue, saturation)
+      : '#ffffff'
   const [color, setColor] = useState(current)
   const ref = useRef(null)
   useEffect(() => setColor(current), [current])

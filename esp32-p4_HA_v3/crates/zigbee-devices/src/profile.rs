@@ -193,4 +193,12 @@ mod tests {
         assert_eq!(caps.property_count, 1);
         assert_eq!(properties(&caps), vec![PROPERTY_POWER]);
     }
+
+    #[test]
+    fn hue_attribute_confirms_color_capability() {
+        let mut confirmed = Confirmed::new();
+        assert!(confirmed.confirm(1, COLOR, 0x0000));
+        let caps = capabilities_confirmed(&color_endpoint(), &confirmed);
+        assert!(properties(&caps).contains(&PROPERTY_COLOR));
+    }
 }

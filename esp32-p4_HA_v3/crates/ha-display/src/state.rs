@@ -428,7 +428,10 @@ fn location_text(location: &LocationRecord) -> String {
 
 /// Apply one confirmed property state to the widgets of the current page.
 fn on_state(entity: EntityId, property: PropertyId, value: Value) {
-    if property == PROPERTY_COLOR_X || property == PROPERTY_COLOR_Y {
+    if matches!(
+        property,
+        PROPERTY_COLOR_X | PROPERTY_COLOR_Y | PROPERTY_COLOR_HUE | PROPERTY_COLOR_SATURATION
+    ) {
         let Some(number) = numeric(&value) else {
             return;
         };
@@ -441,10 +444,24 @@ fn on_state(entity: EntityId, property: PropertyId, value: Value) {
                 if entry.entity != entity {
                     continue;
                 }
-                if property == PROPERTY_COLOR_X {
-                    entry.x = number;
+                match property {
+                    PROPERTY_COLOR_X => entry.x = number,
+                    PROPERTY_COLOR_Y => entry.y = number,
+                    PROPERTY_COLOR_HUE => entry.hue_value = number,
+                    PROPERTY_COLOR_SATURATION => entry.sat_value = number,
+                    _ => {}
+                }
+                if property == PROPERTY_COLOR_HUE || property == PROPERTY_COLOR_SATURATION {
+                    let (r, g, b) =
+                        hsv_to_rgb8(entry.hue_value, entry.sat_value / 100.0, 1.0);
+                    let (x, y) = rgb8_to_xy(r, g, b);
+                    entry.x = x;
+                    entry.y = y;
                 } else {
-                    entry.y = number;
+                    let (r, g, b) = xy_to_rgb8(entry.x, entry.y);
+                    let (hue, sat, _) = rgb8_to_hsv(r, g, b);
+                    entry.hue_value = hue;
+                    entry.sat_value = sat * 100.0;
                 }
             }
             page.colors
