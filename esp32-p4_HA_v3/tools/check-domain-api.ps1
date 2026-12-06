@@ -5,6 +5,7 @@ $expected = @{
     'crates/ha-domain/tests/domain_handle.rs::post_publishes_one_command_sent_on_ok' = 1
     'crates/ha-domain/tests/domain_handle.rs::post_error_publishes_no_command_sent' = 1
     'crates/ha-domain/tests/domain_handle.rs::command_sent_follows_executor_order' = 1
+    'crates/ha-domain/tests/domain_handle.rs::post_system_encodes_command_and_keeps_source' = 1
     'crates/ha-domain/tests/domain_handle.rs::post_from_with_mut_returns_invalid_state' = 1
     'crates/ha-domain/tests/domain_handle.rs::poisoned_domain_returns_invalid_state' = 1
     'crates/ha-domain/tests/domain_handle.rs::with_mut_inside_transaction_returns_invalid_state' = 1
@@ -131,7 +132,7 @@ function Check-AdapterRemovalApis {
 }
 
 function Check-DeviceRemoval {
-    $relative = 'crates/ha-device/src/lib.rs'
+    $relative = 'crates/ha-device/src/removal.rs'
     $source = Get-Source $relative
     if ($null -eq $source) {
         return
@@ -285,7 +286,7 @@ function Check-ConfigLayer {
 }
 
 function Check-DeviceRemovalSequence {
-    $relative = 'crates/ha-device/src/lib.rs'
+    $relative = 'crates/ha-device/src/removal.rs'
     $source = Get-Source $relative
     if ($null -eq $source) {
         return
@@ -314,7 +315,7 @@ function Check-MaintenanceBoundary {
     }
 
     foreach ($relative in @(
-        'crates/ha-device/src/lib.rs',
+        'crates/ha-device/src',
         'crates/zigbee-devices/src',
         'crates/ha-config/src/lib.rs'
     )) {
@@ -379,15 +380,16 @@ function Check-Stage2Boundary {
         }
     }
 
-    $deviceRelative = 'crates/ha-device/src/lib.rs'
-    $device = Get-Source $deviceRelative
-    if ($null -ne $device) {
-        foreach ($pattern in @('RecordSink', 'StoreSink', 'NoSink', 'save_domain', 'remove_domain')) {
-            if ($device -match [regex]::Escape($pattern)) {
-                Add-Violation "${deviceRelative}: Device service still contains '$pattern'"
+    Get-ChildItem -LiteralPath (Join-Path $script:root 'crates/ha-device/src') -Recurse -Filter '*.rs' |
+        ForEach-Object {
+            $deviceRelative = $_.FullName.Substring($script:root.Length + 1).Replace('\', '/')
+            $device = [System.IO.File]::ReadAllText($_.FullName)
+            foreach ($pattern in @('RecordSink', 'StoreSink', 'NoSink', 'save_domain', 'remove_domain')) {
+                if ($device -match [regex]::Escape($pattern)) {
+                    Add-Violation "${deviceRelative}: Device service still contains '$pattern'"
+                }
             }
         }
-    }
 
     $zigbeeRelative = 'crates/ha-zigbee-service/src/lib.rs'
     $zigbee = Get-Source $zigbeeRelative
