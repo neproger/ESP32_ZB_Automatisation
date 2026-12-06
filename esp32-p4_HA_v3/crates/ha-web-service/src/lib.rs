@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_char;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -43,6 +44,7 @@ static CLIENTS: Mutex<Vec<Client>> = Mutex::new(Vec::new());
 static SERVER: Mutex<Option<usize>> = Mutex::new(None);
 static MODEL_DOMAIN: Mutex<Option<DomainHandle>> = Mutex::new(None);
 static MODEL_BLOB: Mutex<Option<Arc<Vec<u8>>>> = Mutex::new(None);
+static MODEL_GEN: AtomicU32 = AtomicU32::new(0);
 static ASSETS: Mutex<Option<Assets>> = Mutex::new(None);
 struct Assets {
     index: Vec<u8>,
@@ -143,6 +145,7 @@ fn request_snapshot(fd: i32, state_only: bool) -> bool {
 
 fn invalidate_model_cache() {
     *MODEL_BLOB.lock().unwrap() = None;
+    MODEL_GEN.fetch_add(1, Ordering::Relaxed);
 }
 
 fn is_model_entity(entity: u32) -> bool {
@@ -338,6 +341,7 @@ unsafe extern "C" fn model_handler(req: *mut httpd_req_t) -> esp_err_t {
     let blob = match cached {
         Some(blob) => blob,
         None => {
+            let generation = MODEL_GEN.load(Ordering::Relaxed);
             let domain = MODEL_DOMAIN.lock().unwrap().clone();
             let Some(domain) = domain else {
                 httpd_resp_send_err(
@@ -358,7 +362,11 @@ unsafe extern "C" fn model_handler(req: *mut httpd_req_t) -> esp_err_t {
                     return ESP_FAIL;
                 }
             };
-            *MODEL_BLOB.lock().unwrap() = Some(Arc::clone(&blob));
+            // A model fact may have arrived while we were building; never cache
+            // a blob older than the current generation.
+            if MODEL_GEN.load(Ordering::Relaxed) == generation {
+                *MODEL_BLOB.lock().unwrap() = Some(Arc::clone(&blob));
+            }
             blob
         }
     };

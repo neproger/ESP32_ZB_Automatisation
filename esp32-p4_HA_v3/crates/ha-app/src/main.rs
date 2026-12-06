@@ -45,11 +45,6 @@ fn main() {
 
     ha_platform::init_netif();
 
-    if let Some(count) = option_env!("HA_FORCE_COMPACT") {
-        for _ in 0..count.parse::<u32>().unwrap_or(0) {
-            store::compact_for_test();
-        }
-    }
     let domain = DomainHandle::new(domain);
     if let Err(error) = ha_config::start(domain.clone()) {
         log::error!("config: start failed: {error}");
@@ -62,8 +57,14 @@ fn main() {
     // Start the dispatcher before producers so boot facts are consumed with no
     // Automation subscriber; display/web initial reads cover current state.
     let dispatcher_domain = domain.clone();
-    let dispatch = domain.dispatch_handle().expect("domain dispatch handle");
-    std::thread::Builder::new()
+    let dispatch = match domain.dispatch_handle() {
+        Ok(dispatch) => dispatch,
+        Err(error) => {
+            log::error!("domain: dispatch handle failed: {error:?}");
+            return;
+        }
+    };
+    if let Err(error) = std::thread::Builder::new()
         .name("dispatcher".into())
         .stack_size(4096)
         .spawn(move || loop {
@@ -72,7 +73,10 @@ fn main() {
                 log::error!("domain: dispatcher failed: {error:?}");
             }
         })
-        .expect("dispatcher thread");
+    {
+        log::error!("domain: dispatcher thread failed: {error:?}");
+        return;
+    }
     if let Err(error) = zigbee_service::start(domain.clone()) {
         log::error!("zigbee: start failed: {error}");
         return;
@@ -82,7 +86,7 @@ fn main() {
         return;
     }
     let web_domain = domain.clone();
-    std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name("web-start".into())
         .stack_size(8192)
         .spawn(move || {
@@ -93,7 +97,10 @@ fn main() {
                 log::error!("web server not started");
             }
         })
-        .expect("web start thread");
+    {
+        log::error!("web: start thread failed: {error:?}");
+        return;
+    }
     if !display::start(&domain) {
         log::error!("display not started");
         return;

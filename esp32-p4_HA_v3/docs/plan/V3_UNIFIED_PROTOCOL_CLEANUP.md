@@ -160,7 +160,7 @@ browser
 - `ha-web-service` знает Domain + framing; он не знает config/Device.
 - `ha-config`/`ha-device` регистрируют команды и выполняют их в своих задачах.
 
-Эту поправку нужно внести в `V3_LAYERS.md` до удаления `ha-web-actions`.
+Поправка внесена в `V3_LAYERS.md`; `ha-web-actions` удалён.
 
 ## 4. Пакеты работ
 
@@ -178,8 +178,8 @@ browser
 > Статус: **implemented for Domain/Web/Display**.
 > ID 7 и 9–13, `SystemCommand`, `post_system`, config/Device executors,
 > Web `VER=4` и единый `COMMAND_*` для Display сделаны.
-> `ha-web-actions`/`Actions`/`WEB_CMD_*` удалены. Осталась только генерация
-> JS-констант (A2/F8).
+> `ha-web-actions`/`Actions`/`WEB_CMD_*` удалены. A2/F8 закрыт как won't fix:
+> JS-константы обновляются вручную.
 
 **Проблема.** Сейчас два адаптера подряд:
 
@@ -187,8 +187,8 @@ browser
 2. Web использует отдельные `WEB_CMD_*` ID, а Display/Automation — системные
    `COMMAND_*`. Это второй командный словарь.
 
-Дополнительно V3 уже разошёлся с V2 по ID: в V2 `HA_CMD_ENTITY_RENAME = 7`,
-а в V3 `7 = COMMAND_AUTOMATION_ENABLE`. Это надо исправить в рамках A1.
+Дополнительно V3 расходился с V2 по ID: в V2 `HA_CMD_ENTITY_RENAME = 7`,
+а в V3 было `7 = COMMAND_AUTOMATION_ENABLE`. Исправлено в рамках A1.
 
 **Решение.** Все клиенты посылают в Domain один набор команд. Клиент не
 знает, кто исполнит команду: Zigbee, Wi-Fi, config, Device или Automation.
@@ -535,7 +535,7 @@ bounded-буфере; frame отдавать в очередь без лишне
 | 8 | E1 | A1 | done | Кэш `/model.bin` |
 | 9 | B3 + B4 | B1 | done | Fixed payload, единый контракт Domain |
 | 10 | E3 + E4 | A1 | E4 done; E3 partial | Web hot path и версия кадра |
-| 11 | F1 + F2 | — | done (F15 fixed; F16 won\x27t fix) | Модульность и сборка |
+| 11 | F1 + F2 | — | done (F15 fixed; F16 won't fix) | Модульность и сборка |
 
 Правило: один шаг — один маленький коммит. После каждого шага:
 
