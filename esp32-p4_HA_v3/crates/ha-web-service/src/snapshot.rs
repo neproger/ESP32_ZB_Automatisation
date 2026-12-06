@@ -5,22 +5,22 @@ use super::*;
 pub(super) fn snapshot_records(
     domain: &DomainHandle,
     state_only: bool,
-) -> (u32, Vec<(u8, Vec<u8>)>) {
+) -> Result<(u32, Vec<(u8, Vec<u8>)>), ()> {
     let mut records: Vec<(u8, Vec<u8>)> = Vec::new();
     for schema in ha_web::SCHEMA {
         if state_only && schema.model {
             continue;
         }
-        let Ok(snapshot) = domain.entity_snapshot(u32::from(schema.entity)) else {
-            continue;
-        };
+        let snapshot = domain
+            .entity_snapshot(u32::from(schema.entity))
+            .map_err(|_| ())?;
         for index in 0..snapshot.len() {
             let (Some(key), Some(record)) = (snapshot.key(index), snapshot.record(index)) else {
-                continue;
+                return Err(());
             };
             if key.len() != schema.key_size || record.len() != schema.record_size {
                 log::warn!("web: schema mismatch type={}", schema.entity);
-                continue;
+                return Err(());
             }
             let mut payload = Vec::with_capacity(key.len() + record.len());
             payload.extend_from_slice(key);
@@ -30,7 +30,7 @@ pub(super) fn snapshot_records(
     }
     // V2 `SNAPSHOT_STATE` sends zero counts; full snapshot sends the real count.
     let count = if state_only { 0 } else { records.len() as u32 };
-    (count, records)
+    Ok((count, records))
 }
 
 /// Registers the client and enqueues the snapshot under one CLIENTS lock, so no
@@ -56,7 +56,9 @@ pub(super) fn enqueue_snapshot(fd: i32, domain: &DomainHandle, state_only: bool)
                 seq: 0,
             });
         }
-        let (count, records) = snapshot_records(domain, state_only);
+        let Ok((count, records)) = snapshot_records(domain, state_only) else {
+            return false;
+        };
         let Some(client) = clients.iter_mut().find(|client| client.fd == fd) else {
             return false;
         };

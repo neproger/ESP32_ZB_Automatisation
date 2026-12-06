@@ -152,6 +152,22 @@ impl LogicalDeviceRecord {
         out[44..76].copy_from_slice(&self.name);
         out
     }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < DEVICE_RECORD_LEN || bytes[76..80].iter().any(|byte| *byte != 0) {
+            return None;
+        }
+        let mut native_id = [0u8; NATIVE_ID_MAX];
+        let mut name = [0u8; NATIVE_ID_MAX];
+        native_id.copy_from_slice(&bytes[12..44]);
+        name.copy_from_slice(&bytes[44..76]);
+        Some(Self {
+            parent: u64::from_le_bytes(bytes[..8].try_into().ok()?),
+            source: u32::from_le_bytes(bytes[8..12].try_into().ok()?),
+            native_id,
+            name,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -9,4 +9,5 @@ p4-lock-metrics = ["ha-domain/p4-lock-metrics"]
 [dependencies]
 log = "0.4"
 ha-domain = { path = "../ha-domain" }
+micro-db = { path = "../micro-db" }
 esp-idf-svc = { version = "0.53", features = ["alloc", "critical-section", "embassy-time-driver", "embassy-sync"] }

@@ -45,6 +45,9 @@ remote_component = { name = "espressif/esp-zigbee-lib", version = ">=2.0.0" }
 component_dirs = ["native_net"]
 remote_component = { name = "espressif/esp_hosted", version = "*" }
 
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["native_storage"]
+
 # Display: драйвер/настройки панели в C, LVGL-UI — из Rust.
 [[package.metadata.esp-idf-sys.extra_components]]
 component_dirs = ["native_display"]

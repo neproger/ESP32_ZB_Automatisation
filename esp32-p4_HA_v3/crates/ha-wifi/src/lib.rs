@@ -43,35 +43,30 @@ pub fn wait_connected(timeout: Duration) -> bool {
     }
 }
 
-pub fn start(domain: DomainHandle) {
+pub fn start(domain: DomainHandle) -> Result<(), String> {
     let (tx, rx) = sync_channel(4);
     let (known_tx, known_rx) = sync_channel(64);
-    if let Err(error) = domain.subscribe_channel(Filter::entity(ENTITY_WIFI_KNOWN), known_tx) {
-        log::error!("wifi: known subscription failed: {error:?}");
-        return;
-    }
+    domain
+        .subscribe_channel(Filter::entity(ENTITY_WIFI_KNOWN), known_tx)
+        .map_err(|error| format!("wifi known subscription: {error:?}"))?;
     *COMMANDS.lock().unwrap() = Some(tx);
     load_domain_known(&domain);
     let err = ffi::start();
     if err != 0 {
-        log::error!("wifi start failed: {err}");
-        return;
+        return Err(format!("wifi radio start failed: {err}"));
     }
-    if let Err(error) =
-        domain.register_command(COMMAND_WIFI_SCAN, |_args| request_scan())
-    {
-        log::error!("domain: wifi scan executor registration failed: {error:?}");
-    }
-    if let Err(error) =
-        domain.register_command(COMMAND_WIFI_CONNECT, connect_from_args)
-    {
-        log::error!("domain: wifi connect executor registration failed: {error:?}");
-    }
+    domain
+        .register_command(COMMAND_WIFI_SCAN, |_args| request_scan())
+        .map_err(|error| format!("wifi scan command: {error:?}"))?;
+    domain
+        .register_command(COMMAND_WIFI_CONNECT, connect_from_args)
+        .map_err(|error| format!("wifi connect command: {error:?}"))?;
     std::thread::Builder::new()
         .name("wifi".into())
         .stack_size(8192)
         .spawn(move || run(domain, rx, known_rx))
-        .expect("wifi thread");
+        .map_err(|error| format!("wifi task: {error:?}"))?;
+    Ok(())
 }
 
 pub fn request_scan() -> Result<(), ha_domain::Error> {

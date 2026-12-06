@@ -26,7 +26,8 @@ $env:PROJECT_DIR = $app.Replace('\', '/')
 # CMake pass silently drops native_net/native_zigbee from the build.
 $env:EXTRA_COMPONENT_DIRS = @(
     (Join-Path $app 'native_zigbee'),
-    (Join-Path $app 'native_net')
+    (Join-Path $app 'native_net'),
+    (Join-Path $app 'native_storage')
 ) -join ';'
 $env:EXTRA_COMPONENT_DIRS = $env:EXTRA_COMPONENT_DIRS.Replace('\', '/')
 # idf-component-manager 3.1.2 tries to parse newer registry manifests whose

@@ -1,5 +1,6 @@
 use super::*;
 use crate::command::check_source;
+use crate::domain::{PayloadSlot, PAYLOAD_SLOT_MAX};
 
 impl Domain {
     pub fn payload_put(
@@ -15,7 +16,12 @@ impl Domain {
         if let Some(target) = target {
             self.desc(target.entity)?;
         }
-        let reference = match self.payloads.append(payload.into()) {
+        let mut slot = PayloadSlot {
+            data: [0; PAYLOAD_SLOT_MAX],
+            len: payload.len() as u16,
+        };
+        slot.data[..payload.len()].copy_from_slice(payload);
+        let reference = match self.payloads.append(slot) {
             Ok(reference) => reference,
             Err(error) => {
                 self.publish_error(
@@ -43,11 +49,12 @@ impl Domain {
     }
 
     pub fn payload_get(&self, reference: PayloadRef, out: &mut [u8]) -> Result<()> {
-        let bytes = self.payloads.get_ref(reference)?;
-        if out.len() != bytes.len() {
+        let slot = self.payloads.get_ref(reference)?;
+        let len = usize::from(slot.len);
+        if out.len() != len {
             return Err(Error::InvalidSize);
         }
-        out.copy_from_slice(bytes);
+        out.copy_from_slice(&slot.data[..len]);
         Ok(())
     }
 

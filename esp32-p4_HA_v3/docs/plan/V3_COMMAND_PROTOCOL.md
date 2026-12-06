@@ -2,7 +2,7 @@
 
 > Статус: **внедрён для Domain/Web/Display**. Web использует `VER=4` и
 > системные `COMMAND_*`; `ha-web-actions`/`Actions`/`WEB_CMD_*` удалены.
-> Генерация JS-констант остаётся отдельной задачей (F8/A2).
+> Генерация JS-констант закрыта как won't fix: JS обновляется вручную.
 > Дата: 2026-12-05.
 > Связанные документы:
 > [V3_UNIFIED_PROTOCOL_CLEANUP.md](V3_UNIFIED_PROTOCOL_CLEANUP.md),

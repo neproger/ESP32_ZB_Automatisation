@@ -9,6 +9,14 @@ pub(crate) enum Lifecycle {
     Restored,
 }
 
+pub(crate) const PAYLOAD_SLOT_MAX: usize = 64;
+
+#[derive(Clone, Copy)]
+pub(crate) struct PayloadSlot {
+    pub(crate) data: [u8; PAYLOAD_SLOT_MAX],
+    pub(crate) len: u16,
+}
+
 pub struct Domain {
     pub(crate) entities: Vec<EntityTable>,
     pub(crate) journal: Ring<Fact>,
@@ -16,7 +24,7 @@ pub struct Domain {
     pub(crate) gaps: u32,
     pub(crate) dropped_facts: u64,
     pub(crate) subscriptions: Vec<Subscription>,
-    pub(crate) payloads: Ring<Box<[u8]>>,
+    pub(crate) payloads: Ring<PayloadSlot>,
     pub(crate) payload_max_size: usize,
     pub(crate) commands: Vec<Command>,
     pub(crate) clock: fn() -> u64,
@@ -44,7 +52,7 @@ impl Domain {
         payload_max_size: usize,
         clock: fn() -> u64,
     ) -> Result<Self> {
-        if payload_max_size == 0 {
+        if payload_max_size == 0 || payload_max_size > PAYLOAD_SLOT_MAX {
             return Err(Error::InvalidSize);
         }
         Ok(Self {

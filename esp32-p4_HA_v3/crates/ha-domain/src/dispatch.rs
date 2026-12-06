@@ -1,9 +1,11 @@
 use super::*;
+use std::sync::atomic::{AtomicU32, Ordering};
 
+#[derive(Clone)]
 pub(crate) struct Subscription {
     pub(crate) filter: Filter,
     pub(crate) sender: std::sync::mpsc::SyncSender<Fact>,
-    pub(crate) dropped: u64,
+    pub(crate) dropped: Arc<AtomicU32>,
 }
 
 pub(crate) struct DispatchSignal {
@@ -48,16 +50,16 @@ impl Domain {
         self.subscriptions.push(Subscription {
             filter,
             sender,
-            dropped: 0,
+            dropped: Arc::new(AtomicU32::new(0)),
         });
     }
 
-    /// Delivers facts written since the last call. Returns the number of
-    /// subscriber hand-offs accepted by their inboxes.
-    pub fn dispatch_once(&mut self) -> usize {
+    /// Copies the facts since the last call and the current subscribers.
+    /// The caller must release the Domain lock before `deliver`.
+    pub(crate) fn dispatch_batch(&mut self) -> (Vec<Fact>, Vec<Subscription>) {
         let newest = match self.journal.newest_seq() {
             Ok(newest) => newest,
-            Err(_) => return 0,
+            Err(_) => return (Vec::new(), Vec::new()),
         };
         let oldest = self
             .journal
@@ -68,26 +70,41 @@ impl Domain {
             self.gaps += 1;
             self.cursor = oldest;
         }
-        let mut delivered = 0;
+        let mut facts = Vec::new();
         while self.cursor <= newest {
             let fact = match self.journal.get(self.cursor) {
                 Ok(fact) => fact,
                 Err(_) => break,
             };
-            for subscription in &mut self.subscriptions {
-                if !subscription.filter.matches(&fact) {
-                    continue;
-                }
-                let accepted = subscription.sender.try_send(fact).is_ok();
-                if accepted {
-                    delivered += 1;
-                } else {
-                    subscription.dropped = subscription.dropped.saturating_add(1);
-                }
-            }
+            facts.push(fact);
             self.cursor += 1;
         }
+        (facts, self.subscriptions.clone())
+    }
+
+    /// Delivers one batch outside the Domain lock. Returns the number of
+    /// subscriber hand-offs accepted by their inboxes.
+    pub(crate) fn deliver(facts: &[Fact], subscriptions: &[Subscription]) -> usize {
+        let mut delivered = 0;
+        for fact in facts {
+            for subscription in subscriptions {
+                if !subscription.filter.matches(fact) {
+                    continue;
+                }
+                if subscription.sender.try_send(*fact).is_ok() {
+                    delivered += 1;
+                } else {
+                    subscription.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
         delivered
+    }
+
+    /// Test-only convenience used by Domain-level tests.
+    pub fn dispatch_once(&mut self) -> usize {
+        let (facts, subscriptions) = self.dispatch_batch();
+        Self::deliver(&facts, &subscriptions)
     }
 
     /// Journal gaps since boot (events evicted before dispatch).
@@ -104,7 +121,7 @@ impl Domain {
     pub fn subscriber_drops(&self) -> u64 {
         self.subscriptions
             .iter()
-            .map(|subscription| subscription.dropped)
+            .map(|subscription| u64::from(subscription.dropped.load(Ordering::Relaxed)))
             .sum()
     }
 }

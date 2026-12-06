@@ -133,17 +133,17 @@ fn install() {
     interview::install();
 }
 
-pub fn start(domain: DomainHandle) {
+pub fn start(domain: DomainHandle) -> Result<(), String> {
     install();
     let started = unsafe { zb_poc_start() };
     if started != 0 {
-        panic!("zigbee stack did not start: {started}");
+        return Err(format!("zigbee stack did not start: {started}"));
     }
     std::thread::Builder::new()
         .name("zigbee-mainloop".into())
         .stack_size(8192)
         .spawn(|| unsafe { zb_poc_run() })
-        .expect("zigbee mainloop thread");
+        .map_err(|error| format!("zigbee mainloop thread: {error:?}"))?;
     let (state_tx, state_rx) = sync_channel(1);
     let command_domain = domain.clone();
     std::thread::Builder::new()
@@ -158,29 +158,32 @@ pub fn start(domain: DomainHandle) {
                 .expect("publish zigbee state");
             run(domain, state);
         })
-        .expect("zigbee service thread");
-    let state = state_rx.recv().expect("zigbee state");
+        .map_err(|error| format!("zigbee service thread: {error:?}"))?;
+    let state = state_rx
+        .recv()
+        .map_err(|error| format!("zigbee state: {error:?}"))?;
     let command_state = Arc::clone(&state);
-    if let Err(error) = command_domain.register_command(COMMAND_PROPERTY, move |args| {
-        let command = CanonicalCommand::decode(args).ok_or(ha_domain::Error::InvalidSize)?;
-        command_state.lock().unwrap().submit(command)
-    }) {
-        log::error!("domain: command executor registration failed: {error:?}");
-    }
-    if let Err(error) = command_domain.register_command(COMMAND_DISCOVERY, |args| {
-        if args.len() != 1 {
-            return Err(ha_domain::Error::InvalidSize);
-        }
-        let result = unsafe { zb_poc_open_network(args[0]) };
-        if result == 0 {
-            Ok(())
-        } else {
-            log::warn!("zigbee: open network failed ({result})");
-            Err(ha_domain::Error::InvalidState)
-        }
-    }) {
-        log::error!("domain: discovery executor registration failed: {error:?}");
-    }
+    command_domain
+        .register_command(COMMAND_PROPERTY, move |args| {
+            let command = CanonicalCommand::decode(args).ok_or(ha_domain::Error::InvalidSize)?;
+            command_state.lock().unwrap().submit(command)
+        })
+        .map_err(|error| format!("zigbee property command: {error:?}"))?;
+    command_domain
+        .register_command(COMMAND_DISCOVERY, |args| {
+            if args.len() != 1 {
+                return Err(ha_domain::Error::InvalidSize);
+            }
+            let result = unsafe { zb_poc_open_network(args[0]) };
+            if result == 0 {
+                Ok(())
+            } else {
+                log::warn!("zigbee: open network failed ({result})");
+                Err(ha_domain::Error::InvalidState)
+            }
+        })
+        .map_err(|error| format!("zigbee discovery command: {error:?}"))?;
+    Ok(())
 }
 
 fn zigbee_remover(native: &[u8]) -> Result<ha_device::NativeRemoval, ha_domain::Error> {

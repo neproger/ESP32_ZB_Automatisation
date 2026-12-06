@@ -259,3 +259,11 @@
         );
         assert_eq!(SystemCommand::decode(999, &[]), None);
     }
+    #[test]
+    fn logical_device_decode_rejects_nonzero_reserved() {
+        let record = LogicalDeviceRecord::new(1, 2, "native", "name");
+        let mut bytes = record.encode();
+        assert_eq!(LogicalDeviceRecord::decode(&bytes), Some(record));
+        bytes[76] = 1;
+        assert_eq!(LogicalDeviceRecord::decode(&bytes), None);
+    }

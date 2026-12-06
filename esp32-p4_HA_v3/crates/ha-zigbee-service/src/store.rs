@@ -1,13 +1,11 @@
-//! MicroDB access for the device registry (mstore) and Domain state (domain).
+//! MicroDB access for the adapter-private device registry (mstore).
 //!
-//! Both partitions are found by label through the SDK; no absolute offsets.
-//! Each table is opened on boot; a fully erased partition is initialized inside
-//! micro-db, while corrupt data is kept for inspection instead of being wiped.
+//! Domain persistence lives in `ha-platform`; Zigbee must not own it.
+//! The partition is found by label through the SDK; no absolute offsets.
 
 use std::sync::Mutex;
 
-use ha_domain::{Backing, EntityDesc, StorageBackend, StorageProvider};
-use micro_db::{FlashError, Geometry, NorFlash, RamFlashStorage, RamStorage, RegionManager};
+use micro_db::{FlashError, NorFlash};
 use zigbee_devices::{DeviceDescriptor, DeviceRecord, InterviewStatus, Registry, SIGNATURE_MAX};
 
 pub const MAX_DEVICES: usize = 32;
@@ -28,12 +26,6 @@ impl CFlash {
         write: ha_mstore_write,
         erase: ha_mstore_erase,
     };
-    const DOMAIN: Self = Self {
-        size: ha_domain_size,
-        read: ha_domain_read,
-        write: ha_domain_write,
-        erase: ha_domain_erase,
-    };
 }
 
 extern "C" {
@@ -41,10 +33,6 @@ extern "C" {
     fn ha_mstore_read(offset: u32, buffer: *mut u8, length: usize) -> i32;
     fn ha_mstore_write(offset: u32, buffer: *const u8, length: usize) -> i32;
     fn ha_mstore_erase(offset: u32, length: usize) -> i32;
-    fn ha_domain_size() -> u32;
-    fn ha_domain_read(offset: u32, buffer: *mut u8, length: usize) -> i32;
-    fn ha_domain_write(offset: u32, buffer: *const u8, length: usize) -> i32;
-    fn ha_domain_erase(offset: u32, length: usize) -> i32;
 }
 
 impl NorFlash for CFlash {
@@ -77,41 +65,6 @@ impl NorFlash for CFlash {
             Ok(())
         } else {
             Err(FlashError::Io)
-        }
-    }
-}
-
-/// Production storage provider for Domain tables.
-pub struct DomainStorageProvider {
-    manager: RegionManager,
-}
-
-impl DomainStorageProvider {
-    pub fn new() -> Result<Self, ha_domain::Error> {
-        Ok(Self {
-            manager: RegionManager::new(CFlash::DOMAIN)?,
-        })
-    }
-}
-
-impl StorageProvider for DomainStorageProvider {
-    fn open(&mut self, desc: &EntityDesc<'_>) -> Result<StorageBackend, ha_domain::Error> {
-        let geometry = Geometry {
-            capacity: desc.capacity,
-            key_size: desc.key_size,
-            payload_size: desc.record_size,
-        };
-        match desc.backing {
-            Backing::Ram => Ok(StorageBackend::new(RamStorage::new(geometry)?)),
-            Backing::RamFlash => {
-                let key = desc.persist_key.ok_or(ha_domain::Error::InvalidArg)?;
-                let view =
-                    self.manager
-                        .bind(key, desc.capacity, desc.key_size, desc.record_size)?;
-                let storage = RamFlashStorage::open(view, geometry, key)?;
-                Ok(StorageBackend::new(storage))
-            }
-            Backing::Flash => Err(ha_domain::Error::InvalidState),
         }
     }
 }

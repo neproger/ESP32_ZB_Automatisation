@@ -1,6 +1,6 @@
 # V3 — реестр архитектурных проблем
 
-> Статус: **14 open, F1/F9/F14/F18 fixed (2026-12-05)**.
+> Статус: **14 fixed, F8 won't fix, F15/F16 open, F17 partial (2026-12-06)**.
 > Аудит 2026-12-04; реестр обновляется по мере закрытия пунктов.
 > Это перечень проблем, а не план рефакторинга.
 > План исправлений и порядок шагов:
@@ -11,27 +11,27 @@
 ## 1. Сводка
 
 Всего 18 пунктов: **2 Must fix, 12 Should fix, 4 Nice to have**.
-Сейчас: **4 fixed, 14 open**.
+Сейчас: **14 fixed, 1 won't fix, 2 open, 1 partial**.
 
 | ID | Приоритет | Тип | Модуль | Кратко | Работа | Статус |
 |---|---|---|---|---|---|---|
 | F1 | Must fix | parity | `ha-web` | Web теряет boolean-команды | A3 | fixed |
-| F2 | Must fix | parity | `ha-app`/`ha-automation` | Automation может сработать на boot-фактах | C1 | open |
-| F3 | Should fix | architecture | `ha-app`/`ha-zigbee-service`/`native_net` | Domain storage принадлежит Zigbee | B1 | open |
-| F4 | Should fix | architecture/perf | `ha-domain` | Dispatcher держит Domain-lock во время рассылки | B2 | open |
-| F5 | Should fix | reliability | `ha-app` | Ошибки старта сервисов игнорируются | C2 | open |
-| F6 | Should fix | ABI/modularity | `ha-device`/`ha-model` | Device вручную разбирает canonical records | D1 | open |
-| F7 | Should fix | correctness | `ha-display` | Подписка идёт после initial read | C3 | open |
-| F8 | Should fix | ABI/test | `ha-web`/`web-ui` | Схема продублирована в Rust и JS | A2 | open |
+| F2 | Must fix | parity | `ha-app`/`ha-automation` | Automation может сработать на boot-фактах | C1 | fixed |
+| F3 | Should fix | architecture | `ha-platform`/`native_storage` | Domain storage принадлежит Zigbee | B1 | fixed |
+| F4 | Should fix | architecture/perf | `ha-domain` | Dispatcher держит Domain-lock во время рассылки | B2 | fixed |
+| F5 | Should fix | reliability | `ha-app` | Ошибки старта сервисов игнорируются | C2 | fixed |
+| F6 | Should fix | ABI/modularity | `ha-device`/`ha-model` | Device вручную разбирает canonical records | D1 | fixed |
+| F7 | Should fix | correctness | `ha-display` | Подписка идёт после initial read | C3 | fixed |
+| F8 | Should fix | ABI/test | `ha-web`/`web-ui` | Схема продублирована в Rust и JS | A2 | won't fix |
 | F9 | Should fix | architecture/test | `ha-web-actions`/`ha-web` | Нет общей командной шины; Web-адаптер и отдельный `WEB_CMD` | A1 | fixed |
-| F10 | Should fix | perf/doc | `ha-web-service` | `/model.bin` пересобирается на каждый запрос | E1 | open |
-| F11 | Should fix | memory/parity | `ha-domain` | Payload ring аллоцирует каждый payload | B3 | open |
-| F12 | Should fix | correctness | `ha-web-service` | Snapshot молча пропускает таблицу | E2 | open |
-| F13 | Should fix | test/guard | `ha-schema`/`ha-domain` | Нет проверки capacity vs лимит snapshot | D2 | open |
+| F10 | Should fix | perf/doc | `ha-web-service` | `/model.bin` пересобирается на каждый запрос | E1 | fixed |
+| F11 | Should fix | memory/parity | `ha-domain` | Payload ring аллоцирует каждый payload | B3 | fixed |
+| F12 | Should fix | correctness | `ha-web-service` | Snapshot молча пропускает таблицу | E2 | fixed |
+| F13 | Should fix | test/guard | `ha-schema`/`ha-domain` | Нет проверки capacity vs лимит snapshot | D2 | fixed |
 | F14 | Should fix | contract/docs | `ha-domain` | Документ и Cargo расходятся по `ha-model` | B4 | fixed |
 | F15 | Nice to have | modularity | `ha-device` | Один файл на lifecycle и removal | F1 | open |
 | F16 | Nice to have | build/lean | `z2m-rs` | Монолит generated-кода | F2 | open |
-| F17 | Nice to have | perf | `ha-web-service` | Аллокации на каждый факт в Web | E3 | open |
+| F17 | Nice to have | perf | `ha-web-service` | Аллокации на каждый факт в Web | E3 | partial |
 | F18 | Nice to have | robustness | `ha-web-service` | Нет проверки версии Web-кадра | E4 | fixed |
 
 ## 2. Must fix
@@ -71,10 +71,12 @@
 
 ### F3. Domain storage принадлежит Zigbee
 
-- **Где:** `crates/ha-zigbee-service/src/store.rs:85-119`,
-  `crates/ha-app/src/main.rs:23`,
-  `crates/ha-app/native_net/ha_store.c:59-70`.
-- **Что не так:** `DomainStorageProvider` и C-функции раздела `domain` лежат
+- **Статус:** fixed; provider в `ha-platform`, C-доступ в `native_storage`,
+  Zigbee store — только `mstore`.
+- **Где:** `crates/ha-platform/src/domain_store.rs`,
+  `crates/ha-app/native_storage/ha_store.c`,
+  `crates/ha-zigbee-service/src/store.rs`.
+- **Что не так:** `DomainStorageProvider` и C-функции раздела `domain` лежали
   в Zigbee-сервисе и `native_net`.
 - **Сценарий:** отключение Zigbee или замена Wi-Fi-компонента ломает
   Domain persistence; host-тест storage невозможен без Zigbee-крейта.
@@ -128,6 +130,7 @@
 
 ### F8. Схема Web продублирована в Rust и JS
 
+- **Статус:** won't fix; протокол меняется редко, JS обновляется вручную.
 - **Где:** `crates/ha-web/src/lib.rs:51-124`,
   `web-ui/src/proto.js:20-72`,
   `web-ui/src/model.js:129-133`.
@@ -135,8 +138,8 @@
 - **Сценарий:** меняем record layout; Rust-тесты зелёные, браузер молча
   читает не то.
 - **Почему важно:** ABI-дрейф ловится только глазами.
-- **Исправление:** генерировать JS-константы из `ha-model` или добавить
-  golden-тест. Шаг A2.
+- **Исправление:** не генерируем; протокол меняется редко, JS обновляется
+  вручную при изменении ABI. Шаг A2 закрыт как won't fix.
 
 ### F9. `ha-web-actions` — лишний consumer-адаптер
 

@@ -85,7 +85,7 @@ app_main ──────────── собирает всё
 | `Display` | LVGL client | экраны, виджеты, Domain subscription, LVGL-таймер 20 мс (как V2), без отдельного потока | mstore, Zigbee |
 | `System` | системный сервис | SNTP, GeoIP, погода; canonical state/event | Zigbee, Web, Display |
 | `Wi-Fi` | владелец радио | scan/connect, Wi-Fi Domain-сущности, регистрирует свои команды | Zigbee, Web, Display |
-| `ha-platform` | ESP bootstrap | netif/event loop, monotonic clock, P4 lock probe | Domain semantics, бизнес-логику |
+| `ha-platform` | ESP bootstrap | netif/event loop, monotonic clock, P4 lock probe, `DomainStorageProvider` | Domain semantics, бизнес-логику |
 | `app_main` | composition root | `ha-schema::register`, Domain init/restore, запуск сервисов | бизнес-логику, projections, правила, runtime/intake, C-обвязку |
 
 `Device service` — отдельный нейтральный слой V2, не часть Zigbee adapter. Он не знает
@@ -104,10 +104,11 @@ EUI64/ZCL; adapter регистрирует в нём remover для своег�
 - `ha-display` зависит только от Domain/ha-model; включение автоматизации и
   Wi-Fi connect кодируются canonical-хелперами, а не сервисами.
 - `ha-zigbee-service` держит interviewer/commands/capabilities, C radio
-  start/run; `State` приватный.
+  start/run и adapter-private `mstore`; Domain storage не его.
 - `ha-wifi` держит Wi-Fi task и регистрирует `COMMAND_WIFI_*`.
 - `ha-config`/`ha-device` владеют seed/CRUD/rename/removal.
-- `ha-schema` владеет Domain-таблицами, `ha-platform` — ESP bootstrap.
+- `ha-schema` владеет Domain-таблицами; `ha-platform` — ESP bootstrap и
+  `DomainStorageProvider` над разделом `domain`.
 - `ha-app/src` содержит только `main.rs`; `runtime`/`intake`/`web_actions`/
   `platform`/`domain_tables` удалены или вынесены. `ha-web-actions` удалён:
   Web и Display постят одни `COMMAND_*` в Domain.
@@ -127,7 +128,8 @@ app_main ─────────► все слои
 
 Правила:
 
-- `mstore`/`micro-db` видны только Domain.
+- `micro-db` примитивы видны Domain и adapter-private storage; slot/generation
+  наружу не выходят. Domain persistence provider живёт в `ha-platform`.
 - `ha-model` не зависит от Domain и не является runtime-посредником.
 - Domain использует value-vocabulary (`Value`/`ValueType`) из `ha-model`, но
   не знает конкретные record types; descriptors приходят из bootstrap.

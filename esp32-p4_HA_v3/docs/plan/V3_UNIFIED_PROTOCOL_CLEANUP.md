@@ -1,6 +1,6 @@
 # V3 — единый протокол и архитектурная чистка
 
-> Статус: **A1/A3 implemented; A2 (генерация JS-констант) остаётся**.
+> Статус: **A1/A3 implemented; A2 (генерация JS-констант) закрыт как won't fix; B1 done**.
 > Основание: аудит V3 от 2026-12-04 и решение оператора: система должна
 > работать на одном языке, без адаптеров между потребителями и Domain.
 > Команды, события и подписки — общие для Web, Display, Automation и будущего
@@ -281,6 +281,9 @@ httpd-задачи.
 
 #### A2. Один словарь для browser и Rust
 
+> Статус: **won't fix**. Протокол меняется редко; JS обновляется вручную
+> при изменении ABI. Генератор не вводим.
+
 **Проблема.** `web-ui/src/proto.js` и `web-ui/src/model.js` вручную
 повторяют ID, размеры и layout из `ha-model`. Это уже не адаптер, но это
 второй источник истины.
@@ -522,17 +525,17 @@ bounded-буфере; frame отдавать в очередь без лишне
 
 | Шаг | Работа | Зависит от | Статус | Результат |
 |---|---|---|---|---|
-| 1 | A1 + A2 + A3 | — | A1/A3 done; A2 open | Удалён `ha-web-actions`; один canonical язык |
-| 2 | B1 | — | todo | Domain storage в platform |
-| 3 | B2 | — | todo | Dispatcher без Domain-lock |
-| 4 | C1 | — | todo | Нет boot-срабатываний Automation |
-| 5 | D1 | — | todo | Device читает records через `ha-model` |
-| 6 | C2 + C3 | — | todo | Явные ошибки старта и корректный Display |
-| 7 | E2 + D2 | — | todo | Snapshot не теряет данные |
-| 8 | E1 | A1 | todo | Кэш `/model.bin` |
-| 9 | B3 + B4 | B1 | B4 done; B3 open | Fixed payload, единый контракт Domain |
-| 10 | E3 + E4 | A1 | E4 done; E3 open | Web hot path и версия кадра |
-| 11 | F1 + F2 | — | todo | Модульность и сборка |
+| 1 | A1 + A2 + A3 | — | done (A2 won't fix) | Удалён `ha-web-actions`; один canonical язык |
+| 2 | B1 | — | done | Domain storage в platform |
+| 3 | B2 | — | done | Dispatcher без Domain-lock |
+| 4 | C1 | — | done | Нет boot-срабатываний Automation |
+| 5 | D1 | — | done | Device читает records через `ha-model` |
+| 6 | C2 + C3 | — | done | Явные ошибки старта и корректный Display |
+| 7 | E2 + D2 | — | done | Snapshot не теряет данные |
+| 8 | E1 | A1 | done | Кэш `/model.bin` |
+| 9 | B3 + B4 | B1 | done | Fixed payload, единый контракт Domain |
+| 10 | E3 + E4 | A1 | E4 done; E3 partial | Web hot path и версия кадра |
+| 11 | F1 + F2 | — | open (F15/F16) | Модульность и сборка |
 
 Правило: один шаг — один маленький коммит. После каждого шага:
 
@@ -580,5 +583,4 @@ P4 smoke — после шагов, которые меняют Web/Display/Zigb
    CRUD/Device — 10–13.
 4. **A1:** нужен ли `COMMAND_SENT` target для CRUD (entity/key в audit-факте)
    или достаточно `args`? Это влияет только на диагностику.
-5. **A2:** генерация JS-констант на build-шаге Rust или отдельный
-   `npm`-скрипт из JSON?
+5. **A2:** закрыт как won't fix; JS-константы поддерживаются вручную.

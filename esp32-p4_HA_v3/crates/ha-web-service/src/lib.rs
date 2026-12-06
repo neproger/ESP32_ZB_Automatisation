@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::ffi::c_char;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use esp_idf_svc::sys::*;
@@ -42,6 +42,7 @@ struct Client {
 static CLIENTS: Mutex<Vec<Client>> = Mutex::new(Vec::new());
 static SERVER: Mutex<Option<usize>> = Mutex::new(None);
 static MODEL_DOMAIN: Mutex<Option<DomainHandle>> = Mutex::new(None);
+static MODEL_BLOB: Mutex<Option<Arc<Vec<u8>>>> = Mutex::new(None);
 static ASSETS: Mutex<Option<Assets>> = Mutex::new(None);
 struct Assets {
     index: Vec<u8>,
@@ -63,6 +64,7 @@ fn domain() -> Option<DomainHandle> {
 pub fn start(domain: DomainHandle) -> bool {
     // `/model.bin` is rebuilt from Domain on demand, so the handler needs a handle.
     *MODEL_DOMAIN.lock().unwrap() = Some(domain.clone());
+    *MODEL_BLOB.lock().unwrap() = None;
     *ASSETS.lock().unwrap() = Some(Assets {
         index: INDEX.to_vec(),
         js: APP_JS.to_vec(),
@@ -139,11 +141,24 @@ fn request_snapshot(fd: i32, state_only: bool) -> bool {
         .is_ok()
 }
 
+fn invalidate_model_cache() {
+    *MODEL_BLOB.lock().unwrap() = None;
+}
+
+fn is_model_entity(entity: u32) -> bool {
+    u8::try_from(entity)
+        .ok()
+        .and_then(ha_web::schema)
+        .is_some_and(|schema| schema.model)
+}
+
 fn web_client(
     domain: DomainHandle,
     receiver: Receiver<Fact>,
     snapshots: Receiver<SnapshotRequest>,
 ) -> ! {
+    let mut record = Vec::new();
+    let mut payload = Vec::new();
     loop {
         while let Ok(request) = snapshots.try_recv() {
             if !enqueue_snapshot(request.fd, &domain, request.state_only) {
@@ -151,7 +166,7 @@ fn web_client(
                 close_client(request.fd);
             }
         }
-        drain(&domain, &receiver);
+        drain(&domain, &receiver, &mut record, &mut payload);
         session::flush();
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -159,33 +174,45 @@ fn web_client(
 
 /// Drain the Web inbox. Domain facts are copied into the existing bounded
 /// model; WebSocket sends happen here, never under Domain lock.
-fn drain(domain: &DomainHandle, receiver: &Receiver<Fact>) {
+fn drain(
+    domain: &DomainHandle,
+    receiver: &Receiver<Fact>,
+    record: &mut Vec<u8>,
+    payload: &mut Vec<u8>,
+) {
     while let Ok(fact) = receiver.try_recv() {
         match fact.kind {
             FactKind::EntityUpserted => {
+                if is_model_entity(fact.entity) {
+                    invalidate_model_cache();
+                }
                 if !web_visible(fact.entity) {
                     continue;
                 }
                 let Some(record_len) = domain.entity_record_len(fact.entity).ok() else {
                     continue;
                 };
-                let mut record = vec![0u8; record_len];
+                record.clear();
+                record.resize(record_len, 0);
                 if domain
-                    .entity_get(fact.entity, fact.key(), &mut record)
+                    .entity_get(fact.entity, fact.key(), record)
                     .is_err()
                 {
                     continue;
                 }
                 if let Ok(frame_type) = u8::try_from(fact.entity) {
-                    upsert(frame_type, fact.key(), &record);
+                    upsert(frame_type, fact.key(), record, payload);
                 }
             }
             FactKind::EntityRemoved => {
+                if is_model_entity(fact.entity) {
+                    invalidate_model_cache();
+                }
                 if !web_visible(fact.entity) {
                     continue;
                 }
                 if let Ok(frame_type) = u8::try_from(fact.entity) {
-                    remove(frame_type, fact.key());
+                    remove(frame_type, fact.key(), payload);
                 }
             }
             FactKind::Event => {
@@ -209,7 +236,7 @@ fn web_visible(entity: u32) -> bool {
 
 /// Broadcasts one canonical record. Domain already filters unchanged writes;
 /// Web keeps no canonical record cache.
-fn upsert(frame_type: u8, key: &[u8], record: &[u8]) {
+fn upsert(frame_type: u8, key: &[u8], record: &[u8], payload: &mut Vec<u8>) {
     let Some(schema) = ha_web::schema(frame_type) else {
         return;
     };
@@ -221,24 +248,24 @@ fn upsert(frame_type: u8, key: &[u8], record: &[u8]) {
         );
         return;
     }
-    let mut payload = Vec::with_capacity(key.len() + record.len());
+    payload.clear();
     payload.extend_from_slice(key);
     payload.extend_from_slice(record);
-    broadcast_one(frame_type, &payload);
+    broadcast_one(frame_type, payload);
 }
 
 /// Domain removal is authoritative; it does not depend on a Web cache entry.
-fn remove(frame_type: u8, key: &[u8]) {
+fn remove(frame_type: u8, key: &[u8], payload: &mut Vec<u8>) {
     let Some(schema) = ha_web::schema(frame_type) else {
         return;
     };
     if key.len() != schema.key_size {
         return;
     }
-    let mut payload = Vec::with_capacity(1 + key.len());
+    payload.clear();
     payload.push(frame_type);
     payload.extend_from_slice(key);
-    broadcast_one(control::REMOVE, &payload);
+    broadcast_one(control::REMOVE, payload);
 }
 
 fn register(
@@ -307,26 +334,32 @@ unsafe extern "C" fn css_handler(req: *mut httpd_req_t) -> esp_err_t {
 }
 
 unsafe extern "C" fn model_handler(req: *mut httpd_req_t) -> esp_err_t {
-    let domain = MODEL_DOMAIN.lock().unwrap().clone();
-    // Build from Domain on every request: a cached blob can lag model deltas
-    // that the client has not been registered for yet.
-    let Some(domain) = domain else {
-        httpd_resp_send_err(
-            req,
-            httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
-            b"model unavailable\0".as_ptr() as *const c_char,
-        );
-        return ESP_FAIL;
-    };
-    let blob = match build_model_blob(&domain) {
-        Ok(blob) => blob,
-        Err(()) => {
-            httpd_resp_send_err(
-                req,
-                httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
-                b"model unavailable\0".as_ptr() as *const c_char,
-            );
-            return ESP_FAIL;
+    let cached = MODEL_BLOB.lock().unwrap().clone();
+    let blob = match cached {
+        Some(blob) => blob,
+        None => {
+            let domain = MODEL_DOMAIN.lock().unwrap().clone();
+            let Some(domain) = domain else {
+                httpd_resp_send_err(
+                    req,
+                    httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
+                    b"model unavailable\0".as_ptr() as *const c_char,
+                );
+                return ESP_FAIL;
+            };
+            let blob = match build_model_blob(&domain) {
+                Ok(blob) => Arc::new(blob),
+                Err(()) => {
+                    httpd_resp_send_err(
+                        req,
+                        httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
+                        b"model unavailable\0".as_ptr() as *const c_char,
+                    );
+                    return ESP_FAIL;
+                }
+            };
+            *MODEL_BLOB.lock().unwrap() = Some(Arc::clone(&blob));
+            blob
         }
     };
     httpd_resp_set_type(req, b"application/octet-stream\0".as_ptr() as *const c_char);

@@ -20,7 +20,7 @@ fn main() {
 
     store::init();
 
-    let storage = match store::DomainStorageProvider::new() {
+    let storage = match ha_platform::domain_store::DomainStorageProvider::new() {
         Ok(storage) => storage,
         Err(error) => {
             log::error!("domain: storage open failed: {error:?}");
@@ -53,12 +53,34 @@ fn main() {
     let domain = DomainHandle::new(domain);
     if let Err(error) = ha_config::start(domain.clone()) {
         log::error!("config: start failed: {error}");
+        return;
     }
     if let Err(error) = ha_device::start(domain.clone()) {
         log::error!("device: start failed: {error}");
+        return;
     }
-    zigbee_service::start(domain.clone());
-    ha_wifi::start(domain.clone());
+    // Start the dispatcher before producers so boot facts are consumed with no
+    // Automation subscriber; display/web initial reads cover current state.
+    let dispatcher_domain = domain.clone();
+    let dispatch = domain.dispatch_handle().expect("domain dispatch handle");
+    std::thread::Builder::new()
+        .name("dispatcher".into())
+        .stack_size(4096)
+        .spawn(move || loop {
+            dispatch.wait();
+            if let Err(error) = dispatcher_domain.dispatch_once() {
+                log::error!("domain: dispatcher failed: {error:?}");
+            }
+        })
+        .expect("dispatcher thread");
+    if let Err(error) = zigbee_service::start(domain.clone()) {
+        log::error!("zigbee: start failed: {error}");
+        return;
+    }
+    if let Err(error) = ha_wifi::start(domain.clone()) {
+        log::error!("wifi: start failed: {error}");
+        return;
+    }
     let web_domain = domain.clone();
     std::thread::Builder::new()
         .name("web-start".into())
@@ -74,24 +96,15 @@ fn main() {
         .expect("web start thread");
     if !display::start(&domain) {
         log::error!("display not started");
+        return;
     }
     if let Err(error) = ha_system::start(domain.clone()) {
         log::error!("system: start failed: {error}");
+        return;
     }
-    let dispatcher_domain = domain.clone();
-    let dispatch = domain.dispatch_handle().expect("domain dispatch handle");
-    std::thread::Builder::new()
-        .name("dispatcher".into())
-        .stack_size(4096)
-        .spawn(move || loop {
-            dispatch.wait();
-            if let Err(error) = dispatcher_domain.dispatch_once() {
-                log::error!("domain: dispatcher failed: {error:?}");
-            }
-        })
-        .expect("dispatcher thread");
     if let Err(error) = ha_automation::start(domain.clone()) {
         log::error!("automation: start failed: {error}");
+        return;
     }
     #[cfg(feature = "p4-lock-metrics")]
     ha_platform::p4_probe::start(domain.clone());

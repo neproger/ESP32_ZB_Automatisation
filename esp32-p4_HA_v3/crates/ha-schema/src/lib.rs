@@ -279,6 +279,18 @@ mod tests {
     }
 
     #[test]
+    fn every_table_fits_one_entity_snapshot() {
+        for desc in manifest() {
+            let bytes = desc.capacity * (desc.key_size + desc.record_size);
+            assert!(
+                bytes <= ha_domain::ENTITY_SNAPSHOT_MAX_BYTES,
+                "entity {} snapshot needs {bytes} bytes",
+                desc.entity
+            );
+        }
+    }
+
+    #[test]
     fn manifest_fits_domain_partition_with_compaction_reserve() {
         let persistent: Vec<_> = manifest()
             .into_iter()

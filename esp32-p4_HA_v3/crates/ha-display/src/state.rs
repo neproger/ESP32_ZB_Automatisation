@@ -29,14 +29,14 @@ pub fn start(domain: &DomainHandle) -> bool {
     unlock();
     *DOMAIN.lock().unwrap() = Some(domain.clone());
     STARTED.store(true, Ordering::Relaxed);
-    initial_read(domain);
-    rebuild(domain);
     let (tx, rx) = sync_channel(64);
     if let Err(error) = domain.subscribe_channel(Filter::all(), tx) {
         log::error!("display: subscribe failed: {error:?}");
         return false;
     }
     *DISPLAY_RX.lock().unwrap() = Some(rx);
+    initial_read(domain);
+    rebuild(domain);
     let timer = unsafe { lv_timer_create(Some(display_timer), 20, null_mut()) };
     if timer.is_null() {
         log::error!("display: timer create failed");

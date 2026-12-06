@@ -207,17 +207,14 @@ fn put_name(name: &mut [u8; 32], value: &str) {
     name[..bytes.len().min(32)].copy_from_slice(&bytes[..bytes.len().min(32)]);
 }
 
-fn decode_device(bytes: &[u8; DEVICE_RECORD_LEN]) -> LogicalDeviceRecord {
-    let mut native_id = [0u8; 32];
-    let mut name = [0u8; 32];
-    native_id.copy_from_slice(&bytes[12..44]);
-    name.copy_from_slice(&bytes[44..76]);
-    LogicalDeviceRecord {
-        parent: u64::from_le_bytes(bytes[..8].try_into().expect("device parent")),
-        source: u32::from_le_bytes(bytes[8..12].try_into().expect("device source")),
-        native_id,
-        name,
-    }
+fn decode_device(bytes: &[u8; DEVICE_RECORD_LEN]) -> Result<LogicalDeviceRecord, Error> {
+    LogicalDeviceRecord::decode(bytes).ok_or(Error::Corrupt)
+}
+
+fn entity_owner(bytes: &[u8]) -> Result<u64, Error> {
+    EntityRecord::decode(bytes)
+        .map(|record| record.device)
+        .ok_or(Error::Corrupt)
 }
 
 pub fn register<S: CanonicalStore>(
@@ -246,7 +243,7 @@ pub fn register<S: CanonicalStore>(
         .entity_get(ENTITY_LOGICAL_DEVICE, &key, &mut current)
         .is_ok()
     {
-        let mut record = decode_device(&current);
+        let mut record = decode_device(&current)?;
         if record.name[0] == 0 && !desc.name.is_empty() {
             put_name(&mut record.name, desc.name);
             let encoded = record.encode();
@@ -275,7 +272,7 @@ pub fn ensure_entity<S: CanonicalStore>(
     let mut current = [0u8; ENTITY_RECORD_LEN];
     match domain.entity_get(ENTITY_ENTITY, &key, &mut current) {
         Ok(()) => {
-            let owner = u64::from_le_bytes(current[..8].try_into().expect("entity owner"));
+            let owner = entity_owner(&current)?;
             if owner != 0 && owner != device {
                 return Err(Error::InvalidState);
             }
@@ -301,7 +298,7 @@ pub fn set_capabilities<S: CanonicalStore>(
     }
     let mut current = [0u8; ENTITY_RECORD_LEN];
     domain.entity_get(ENTITY_ENTITY, &entity.to_le_bytes(), &mut current)?;
-    let owner = u64::from_le_bytes(current[..8].try_into().expect("entity owner"));
+    let owner = entity_owner(&current)?;
     if owner == 0 {
         return Err(Error::InvalidState);
     }
@@ -326,7 +323,7 @@ pub fn bind_entity<S: CanonicalStore>(
     let key = entity.to_le_bytes();
     let mut record = [0u8; ha_domain::canonical::ENTITY_RECORD_LEN];
     domain.entity_get(ENTITY_ENTITY, &key, &mut record)?;
-    let owner = u64::from_le_bytes(record[..8].try_into().expect("entity owner"));
+    let owner = entity_owner(&record)?;
     if owner == device {
         return Ok(false);
     }
@@ -349,7 +346,7 @@ pub fn rename<S: CanonicalStore>(
     let key = device.to_le_bytes();
     let mut current = [0u8; DEVICE_RECORD_LEN];
     domain.entity_get(ENTITY_LOGICAL_DEVICE, &key, &mut current)?;
-    let mut record = decode_device(&current);
+    let mut record = decode_device(&current)?;
     put_name(&mut record.name, name);
     let encoded = record.encode();
     domain.entity_put(ENTITY_LOGICAL_DEVICE, &key, &encoded, meta(origin))
@@ -367,7 +364,7 @@ pub fn rename_entity<S: CanonicalStore>(
     let key = entity.to_le_bytes();
     let mut current = [0u8; ENTITY_RECORD_LEN];
     domain.entity_get(ENTITY_ENTITY, &key, &mut current)?;
-    let device = u64::from_le_bytes(current[..8].try_into().expect("entity owner"));
+    let device = entity_owner(&current)?;
     let record = EntityRecord::new(device, name).encode();
     domain.entity_put(ENTITY_ENTITY, &key, &record, meta(origin))
 }
@@ -401,7 +398,7 @@ pub fn prepare_remove(
         let key = device.to_le_bytes();
         let mut current = [0u8; DEVICE_RECORD_LEN];
         transaction.entity_get(ENTITY_LOGICAL_DEVICE, &key, &mut current)?;
-        let record = decode_device(&current);
+        let record = decode_device(&current)?;
         let device_version = transaction
             .entity_meta(ENTITY_LOGICAL_DEVICE, &key)?
             .version;
@@ -424,7 +421,7 @@ pub fn prepare_remove(
                 .expect("entity snapshot record");
             if key.len() == 8
                 && value.len() >= 8
-                && u64::from_le_bytes(value[..8].try_into().expect("entity owner")) == device
+                && entity_owner(value)? == device
             {
                 if entities.len() == REMOVAL_RECORDS_MAX {
                     return Err(RemovalError::Canonical(Error::NoSpace));
@@ -525,14 +522,14 @@ fn validate_plan(
                 if planned.entity == ENTITY_ENTITY {
                     let mut record = [0u8; ENTITY_RECORD_LEN];
                     transaction.entity_get(ENTITY_ENTITY, &planned.key, &mut record)?;
-                    let owner = u64::from_le_bytes(record[..8].try_into().expect("entity owner"));
+                    let owner = entity_owner(&record)?;
                     if owner != plan.device {
                         return Err(RemovalError::StalePlan);
                     }
                 } else if planned.entity == ENTITY_LOGICAL_DEVICE {
                     let mut record = [0u8; DEVICE_RECORD_LEN];
                     transaction.entity_get(ENTITY_LOGICAL_DEVICE, &planned.key, &mut record)?;
-                    let current = decode_device(&record);
+                    let current = decode_device(&record)?;
                     let native_len = current
                         .native_id
                         .iter()
@@ -560,7 +557,7 @@ fn validate_plan(
             .expect("entity snapshot record");
         if key.len() == 8
             && value.len() >= 8
-            && u64::from_le_bytes(value[..8].try_into().expect("entity owner")) == plan.device
+            && entity_owner(value)? == plan.device
         {
             let entity = u64::from_le_bytes(key.try_into().expect("entity key"));
             if !plan_has(plan, ENTITY_ENTITY, &entity.to_le_bytes()) {
@@ -846,12 +843,12 @@ mod tests {
             domain
                 .entity_get(ENTITY_LOGICAL_DEVICE, &id.to_le_bytes(), &mut record)
                 .unwrap();
-            if decode_device(&record).name[..3] == *b"new" {
+            if decode_device(&record).unwrap().name[..3] == *b"new" {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(&decode_device(&record).name[..3], b"new");
+        assert_eq!(&decode_device(&record).unwrap().name[..3], b"new");
         domain
             .post_system(SystemCommand::DeviceRemove { device: id }, 2)
             .unwrap();
@@ -1051,7 +1048,7 @@ mod tests {
             .entity_get(ENTITY_ENTITY, &entity.to_le_bytes(), &mut current)
             .unwrap();
         assert_eq!(
-            u64::from_le_bytes(current[..8].try_into().expect("entity owner")),
+            entity_owner(&current).unwrap(),
             owner
         );
         assert_eq!(&current[8..], &record[8..]);

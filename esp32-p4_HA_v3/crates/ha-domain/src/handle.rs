@@ -240,7 +240,11 @@ impl DomainHandle {
     }
 
     pub fn dispatch_once(&self) -> Result<usize> {
-        Ok(self.lock_checked()?.dispatch_once())
+        let (facts, subscriptions) = {
+            let mut domain = self.lock_checked()?;
+            domain.dispatch_batch()
+        };
+        Ok(Domain::deliver(&facts, &subscriptions))
     }
 
     pub fn subscribe_channel(

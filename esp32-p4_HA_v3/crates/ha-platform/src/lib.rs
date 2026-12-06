@@ -1,5 +1,7 @@
 ﻿//! ESP-IDF platform bootstrap shared by the composition root.
 
+pub mod domain_store;
+
 #[cfg(feature = "p4-lock-metrics")]
 pub mod p4_probe;
 
