@@ -273,11 +273,48 @@ unsafe fn build_card(
     }
 }
 
+/// A drag that starts on a slider or switch belongs to that control: a fast
+/// horizontal move must change the value, not flip the page.
+unsafe fn gesture_on_control() -> bool {
+    let mut object = lv_indev_get_active_obj();
+    while !object.is_null() {
+        if lv_obj_check_type(object, std::ptr::addr_of!(lv_slider_class))
+            || lv_obj_check_type(object, std::ptr::addr_of!(lv_switch_class))
+        {
+            return true;
+        }
+        object = lv_obj_get_parent(object);
+    }
+    false
+}
+
+unsafe extern "C" fn on_page_gesture(_event: *mut lv_event_t) {
+    let indev = lv_indev_active();
+    if indev.is_null() || gesture_on_control() {
+        return;
+    }
+    let direction = lv_indev_get_gesture_dir(indev);
+    let nav = if direction == lv_dir_t_LV_DIR_LEFT {
+        Nav::Delta(1)
+    } else if direction == lv_dir_t_LV_DIR_RIGHT {
+        Nav::Delta(-1)
+    } else {
+        return;
+    };
+    NAV.lock().unwrap().push_back(nav);
+}
+
 pub(crate) unsafe fn build_page(domain: &DomainHandle, groups: &[GroupRef], index: usize) -> Page {
     let screen = lv_obj_create(std::ptr::null_mut());
     lv_obj_set_style_bg_color(screen, color(COL_BG), 0);
     lv_obj_set_style_bg_opa(screen, 255, 0);
     lv_obj_set_scrollable(screen, false);
+    lv_obj_add_event_cb(
+        screen,
+        Some(on_page_gesture),
+        lv_event_code_t_LV_EVENT_GESTURE,
+        std::ptr::null_mut(),
+    );
 
     let mut widgets = Vec::new();
     let mut automations = Vec::new();
