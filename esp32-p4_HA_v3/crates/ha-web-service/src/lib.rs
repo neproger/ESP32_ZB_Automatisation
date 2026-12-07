@@ -5,7 +5,7 @@
 //! Domain; `/model.bin` is the V2 static model blob built from the same SCHEMA.
 
 use std::collections::VecDeque;
-use std::ffi::c_char;
+use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -79,7 +79,7 @@ pub fn start(domain: DomainHandle) -> bool {
     config.server_port = 80;
     config.ctrl_port = 32768;
     // `max_open_sockets` counts client sockets; httpd adds 3 internal ones.
-    // 8 clients + 3 internal = 11 of LWIP's 16, leaving DNS/weather/SNTP room.
+    // 8 clients + 3 internal = 11 of LWIP's 24, leaving DNS/weather/SNTP room.
     config.max_open_sockets = MAX_CLIENTS as u16;
     config.max_uri_handlers = 8;
     config.max_resp_headers = 8;
@@ -121,11 +121,11 @@ pub fn start(domain: DomainHandle) -> bool {
         .spawn(move || web_client(domain, rx, snapshot_rx))
         .expect("web client thread");
 
-    let ok = register(handle, "/", GET_METHOD, index_handler)
-        && register(handle, "/app.js", GET_METHOD, js_handler)
-        && register(handle, "/app.css", GET_METHOD, css_handler)
-        && register(handle, "/model.bin", GET_METHOD, model_handler)
-        && register_ws(handle, "/ws", ws_handler);
+    let ok = register(handle, "/", index_handler, false)
+        && register(handle, "/app.js", js_handler, false)
+        && register(handle, "/app.css", css_handler, false)
+        && register(handle, "/model.bin", model_handler, false)
+        && register(handle, "/ws", ws_handler, true);
     if !ok {
         log::error!("httpd handler registration failed");
     }
@@ -277,28 +277,8 @@ fn remove(frame_type: u8, key: &[u8], payload: &mut Vec<u8>) {
 fn register(
     handle: httpd_handle_t,
     uri: &str,
-    method: httpd_method_t,
     handler: unsafe extern "C" fn(*mut httpd_req_t) -> esp_err_t,
-) -> bool {
-    let cstr = std::ffi::CString::new(uri).unwrap();
-    let desc = httpd_uri_t {
-        uri: cstr.as_ptr(),
-        method,
-        handler: Some(handler),
-        user_ctx: std::ptr::null_mut(),
-        is_websocket: false,
-        handle_ws_control_frames: false,
-        supported_subprotocol: std::ptr::null(),
-    };
-    let err = unsafe { httpd_register_uri_handler(handle, &desc) };
-    drop(cstr);
-    err == ESP_OK
-}
-
-fn register_ws(
-    handle: httpd_handle_t,
-    uri: &str,
-    handler: unsafe extern "C" fn(*mut httpd_req_t) -> esp_err_t,
+    websocket: bool,
 ) -> bool {
     let cstr = std::ffi::CString::new(uri).unwrap();
     let desc = httpd_uri_t {
@@ -306,7 +286,7 @@ fn register_ws(
         method: GET_METHOD,
         handler: Some(handler),
         user_ctx: std::ptr::null_mut(),
-        is_websocket: true,
+        is_websocket: websocket,
         handle_ws_control_frames: false,
         supported_subprotocol: std::ptr::null(),
     };

@@ -84,9 +84,12 @@ espflash flash --port COM11 --baud 921600 `
 
 ### Web/TCP (V2 parity)
 
-- `CONFIG_LWIP_MAX_SOCKETS=16`, `httpd max_open_sockets=8`: это 8 клиентских
-  сокетов + 3 внутренних httpd = 11 из 16; пять остаются DNS/weather/SNTP. `+3` в
-  `max_open_sockets` добавлять нельзя — тогда httpd займёт все 16.
+- `CONFIG_LWIP_MAX_SOCKETS=24`, `CONFIG_LWIP_MAX_ACTIVE_TCP=32`,
+  `TCP_MSL=10000`, `FIN_WAIT_TIMEOUT=5000`, `httpd max_open_sockets=8`:
+  8 клиентских + 3 внутренних httpd = 11 из 24; остаток — DNS/weather/SNTP и
+  TIME_WAIT после reload. Меньший пул исчерпывался за 2–3 перезагрузки
+  страницы и ронял все новые TCP-подключения (см.
+  `docs/audits/WEB_TRANSPORT_LOAD_AUDIT.md`).
 - `app.js` — ~25 КБ gzip. Отдавать его одним `httpd_resp_send` нельзя:
   ESP-Hosted TX-flow-control забивается, и при двух параллельных запросах
   браузера httpd-задача встаёт. `send_body` режет ответ на 1 КБ и делает
@@ -101,6 +104,10 @@ espflash flash --port COM11 --baud 921600 `
   выдачи IP, соединения не принимает.
 - `httpd` stack — 8 КБ, `MALLOC_CAP_DEFAULT` (как V2). 16 КБ в internal RAM
   оставляли слишком мало памяти ESP-Hosted и усугубляли зависание.
+- WS-кадры отправляет web-воркер через `httpd_ws_send_data_async()`, не ожидая
+  httpd. Бюджет — 8 кадров на клиента за тик; при переполнении ctrl-очереди
+  кадр возвращается в очередь. Мёртвые fd отсеиваются через
+  `httpd_ws_get_fd_info()`. Нагрузочный тест: `tools/web-load-test.py`.
 
 ### Типовые ошибки
 

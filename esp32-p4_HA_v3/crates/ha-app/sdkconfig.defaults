@@ -40,9 +40,9 @@ CONFIG_ESP_HOSTED_HOST_SPI_CS_GPIO=31
 CONFIG_ESP_HOSTED_HOST_HANDSHAKE_GPIO=49
 CONFIG_ESP_HOSTED_HOST_DATA_READY_GPIO=50
 CONFIG_ESP_HOSTED_HOST_RESET_GPIO=34
-# 40 MHz is the C3 ceiling but this link is marginal on the shared 5V rail;
-# 26 MHz adds timing margin and removes tx_bytes failures under web traffic.
-CONFIG_ESP_HOSTED_HOST_SPI_CLK_MHZ=26
+# ESP-Hosted/C3 SPI ceiling: use the full 40 MHz. The earlier 26 MHz slowdown
+# was a workaround during the web-transport bug hunt, not a board requirement.
+CONFIG_ESP_HOSTED_HOST_SPI_CLK_MHZ=40
 CONFIG_ESP_HOSTED_HOST_CP_BRINGUP_ON_TIMEOUT_REATTEMPT=y
 CONFIG_ESP_HOSTED_HOST_SPI_TX_Q_SIZE=24
 CONFIG_ESP_HOSTED_HOST_SPI_RX_Q_SIZE=24
@@ -100,9 +100,15 @@ CONFIG_ESP_HOSTED_HOST_USB_CDC_ACM_MANIFEST=n
 CONFIG_ESP_HOSTED_HOST_USB_CHERRYUSB_MANIFEST=n
 CONFIG_ESP_HOSTED_HOST_USB_RNDIS_MANIFEST=n
 
-# Web supports 6 clients plus HTTP server, DNS and weather-client sockets.
-# Values match the working V2 board config (HTTPD_MAX_SOCKETS + V2 TCP tuning).
-CONFIG_LWIP_MAX_SOCKETS=16
+# Web: 8 httpd clients + 3 httpd internals + DNS/weather/SNTP need headroom.
+# Browser reloads leave TCP PCBs in TIME_WAIT; with the lwIP default of 16
+# active PCBs and MSL 60 s a few reconnects stop all new connections for a
+# minute while Wi-Fi stays up. 32 PCBs and a 10 s MSL keep reloads from
+# exhausting the pool.
+CONFIG_LWIP_MAX_SOCKETS=24
+CONFIG_LWIP_MAX_ACTIVE_TCP=32
+CONFIG_LWIP_TCP_MSL=10000
+CONFIG_LWIP_TCP_FIN_WAIT_TIMEOUT=5000
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=16
 CONFIG_LWIP_TCP_MSS=1440
 # The gzip app.js is ~25 KB. With a 16 KB send buffer the httpd task blocks
