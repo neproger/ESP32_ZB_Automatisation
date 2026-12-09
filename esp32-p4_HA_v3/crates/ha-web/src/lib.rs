@@ -19,6 +19,10 @@ pub mod control {
     /// Browser -> server transport controls; not Domain commands.
     pub const SNAPSHOT: u8 = 1;
     pub const SNAPSHOT_STATE: u8 = 2;
+    /// Browser -> server: register for deltas, then fetch `/bootstrap.bin`.
+    pub const SUBSCRIBE: u8 = 0x10;
+    /// Browser -> server: bootstrap applied; release buffered deltas.
+    pub const SYNCED: u8 = 0x11;
 }
 
 /// Entity frame types; values are the V2 canonical ABI and must not change.

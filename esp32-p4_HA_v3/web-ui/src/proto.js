@@ -38,6 +38,8 @@ export const ENTITY = {
 export const COMMAND = {
   SNAPSHOT: 1,
   SNAPSHOT_STATE: 2,
+  SUBSCRIBE: 0x10,
+  SYNCED: 0x11,
   DISCOVERY: 3,
   WIFI_SCAN: 4,
   WIFI_CONNECT: 5,

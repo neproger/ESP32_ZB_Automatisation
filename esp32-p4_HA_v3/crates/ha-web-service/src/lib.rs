@@ -18,7 +18,7 @@ use ha_domain::{DomainHandle, Fact, FactKind, Filter};
 mod session;
 mod snapshot;
 use ha_web::{control, write_frame};
-use session::{broadcast_one, close_client, enqueue_snapshot_frame};
+use session::{broadcast_one, close_client};
 use snapshot::*;
 
 const INDEX: &[u8] = include_bytes!("../../../web/ui/index.html.gz");
@@ -35,10 +35,8 @@ const CLIENT_BYTES: usize = 16 * 1024;
 
 struct Client {
     fd: i32,
-    /// Snapshot frames are sent before live deltas and do not count toward the
-    /// slow-client delta budget.
-    snapshot: Vec<Vec<u8>>,
-    snapshot_bytes: usize,
+    /// Deltas are buffered until the browser confirms it applied bootstrap.
+    ready: bool,
     queue: VecDeque<Vec<u8>>,
     bytes: usize,
     seq: u16,
@@ -56,11 +54,11 @@ struct Assets {
     css: &'static [u8],
 }
 
-static SNAPSHOT_TX: Mutex<Option<SyncSender<SnapshotRequest>>> = Mutex::new(None);
+static REQUESTS: Mutex<Option<SyncSender<WebRequest>>> = Mutex::new(None);
 
-struct SnapshotRequest {
-    fd: i32,
-    state_only: bool,
+enum WebRequest {
+    Subscribe(i32),
+    Synced(i32),
 }
 
 fn domain() -> Option<DomainHandle> {
@@ -116,18 +114,19 @@ pub fn start(domain: DomainHandle) -> bool {
     if let Err(error) = domain.subscribe_channel(filter, tx) {
         log::error!("web: subscribe failed: {error:?}");
     }
-    let (snapshot_tx, snapshot_rx) = sync_channel(8);
-    *SNAPSHOT_TX.lock().unwrap() = Some(snapshot_tx);
+    let (request_tx, request_rx) = sync_channel(8);
+    *REQUESTS.lock().unwrap() = Some(request_tx);
     std::thread::Builder::new()
         .name("web-client".into())
         .stack_size(8192)
-        .spawn(move || web_client(domain, rx, snapshot_rx))
+        .spawn(move || web_client(domain, rx, request_rx))
         .expect("web client thread");
 
     let ok = register(handle, "/", index_handler, false)
         && register(handle, "/app.js", js_handler, false)
         && register(handle, "/app.css", css_handler, false)
         && register(handle, "/model.bin", model_handler, false)
+        && register(handle, "/bootstrap.bin", bootstrap_handler, false)
         && register(handle, "/ws", ws_handler, true);
     if !ok {
         log::error!("httpd handler registration failed");
@@ -139,14 +138,12 @@ pub fn start(domain: DomainHandle) -> bool {
     ok
 }
 
-fn request_snapshot(fd: i32, state_only: bool) -> bool {
-    let guard = SNAPSHOT_TX.lock().unwrap();
+fn request_web(request: WebRequest) -> bool {
+    let guard = REQUESTS.lock().unwrap();
     let Some(sender) = guard.as_ref() else {
         return false;
     };
-    sender
-        .try_send(SnapshotRequest { fd, state_only })
-        .is_ok()
+    sender.try_send(request).is_ok()
 }
 
 fn invalidate_model_cache() {
@@ -164,15 +161,20 @@ fn is_model_entity(entity: u32) -> bool {
 fn web_client(
     domain: DomainHandle,
     receiver: Receiver<Fact>,
-    snapshots: Receiver<SnapshotRequest>,
+    requests: Receiver<WebRequest>,
 ) -> ! {
     let mut record = Vec::new();
     let mut payload = Vec::new();
     loop {
-        while let Ok(request) = snapshots.try_recv() {
-            if !enqueue_snapshot(request.fd, &domain, request.state_only) {
-                log::warn!("ws snapshot enqueue failed, closing {}", request.fd);
-                close_client(request.fd);
+        while let Ok(request) = requests.try_recv() {
+            match request {
+                WebRequest::Subscribe(fd) => {
+                    if !session::register(fd) {
+                        log::warn!("ws: slots full, rejecting {fd}");
+                        close_client(fd);
+                    }
+                }
+                WebRequest::Synced(fd) => session::mark_synced(fd),
             }
         }
         drain(&domain, &receiver, &mut record, &mut payload);
@@ -373,6 +375,40 @@ unsafe extern "C" fn model_handler(req: *mut httpd_req_t) -> esp_err_t {
     err
 }
 
+unsafe extern "C" fn bootstrap_handler(req: *mut httpd_req_t) -> esp_err_t {
+    let domain = MODEL_DOMAIN.lock().unwrap().clone();
+    let Some(domain) = domain else {
+        httpd_resp_send_err(
+            req,
+            httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
+            b"bootstrap unavailable\0".as_ptr() as *const c_char,
+        );
+        return ESP_FAIL;
+    };
+    let blob = match build_bootstrap_blob(&domain) {
+        Ok(blob) => blob,
+        Err(()) => {
+            httpd_resp_send_err(
+                req,
+                httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
+                b"bootstrap unavailable\0".as_ptr() as *const c_char,
+            );
+            return ESP_FAIL;
+        }
+    };
+    httpd_resp_set_type(req, b"application/octet-stream\0".as_ptr() as *const c_char);
+    httpd_resp_set_hdr(
+        req,
+        b"Cache-Control\0".as_ptr() as *const c_char,
+        b"no-store\0".as_ptr() as *const c_char,
+    );
+    let err = send_body(req, &blob);
+    if err != ESP_OK {
+        log::error!("web: bootstrap send len={} err={err}", blob.len());
+    }
+    err
+}
+
 unsafe fn send_text(req: *mut httpd_req_t, text: &[u8]) {
     if text.len() >= 126 {
         return;
@@ -402,18 +438,23 @@ unsafe extern "C" fn ws_handler(req: *mut httpd_req_t) -> esp_err_t {
     if len < 9 || buf[1] != control::COMMAND || buf[0] != ha_web::VER {
         return ESP_OK;
     }
-    if buf[8] == control::SNAPSHOT || buf[8] == control::SNAPSHOT_STATE {
+    if buf[8] == control::SUBSCRIBE {
         let fd = httpd_req_to_sockfd(req);
         if !session::has_capacity(fd) {
             log::warn!("ws: slots full, rejecting {fd}");
             send_text(req, SLOTS_FULL.as_bytes());
             return ESP_OK;
         }
-        // The web task registers the client atomically with the snapshot so
-        // no delta can fall between registration and the snapshot read.
-        let state_only = buf[8] == control::SNAPSHOT_STATE;
-        if !request_snapshot(fd, state_only) {
-            log::warn!("ws snapshot queue full, closing {fd}");
+        if !request_web(WebRequest::Subscribe(fd)) {
+            log::warn!("ws subscribe queue full, closing {fd}");
+            close_client(fd);
+        }
+        return ESP_OK;
+    }
+    if buf[8] == control::SYNCED {
+        let fd = httpd_req_to_sockfd(req);
+        if !request_web(WebRequest::Synced(fd)) {
+            log::warn!("ws synced queue full, closing {fd}");
             close_client(fd);
         }
         return ESP_OK;

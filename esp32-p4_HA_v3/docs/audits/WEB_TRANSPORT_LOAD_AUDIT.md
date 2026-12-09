@@ -67,7 +67,7 @@ WS-клиента, каждый шлёт `SNAPSHOT_STATE`; после 2–3 ра
 ## Проверка
 
 ```powershell
-python tools/web-load-test.py --host 192.168.1.100 --clients 5 --rounds 1 --idle 12
+python tools/web-load-test.py --host 192.168.1.100 --clients 5 --idle 12 --check-slots
 cargo test --workspace
 ```
 
@@ -75,9 +75,10 @@ cargo test --workspace
 
 | Сценарий | Результат |
 |---|---|
-| 5 клиентов × 1 раунд | PASS, GET 0.12 c |
-| 12 с простоя | сессия жива, snapshot приходит |
-| закрытие слота | новый клиент подключается |
+| 5 клиентов + `/bootstrap.bin` | PASS, 4496 байт |
+| 10 с простоя | сессия жива |
+| 6-й клиент | текст «Все слоты заняты» |
+| закрытие слота | новый клиент подписывается |
 | `cargo test --workspace` | 364 passed |
 
 Сервер принимает 5 рабочих WS-сессий и держит 3 сокета под HTTP/страницу.
