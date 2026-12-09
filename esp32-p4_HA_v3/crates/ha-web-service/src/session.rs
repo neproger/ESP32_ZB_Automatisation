@@ -50,6 +50,11 @@ pub(super) fn enqueue_snapshot_frame(client: &mut Client, frame_type: u8, payloa
     true
 }
 
+pub(super) fn has_capacity(fd: i32) -> bool {
+    let clients = CLIENTS.lock().unwrap();
+    clients.iter().any(|client| client.fd == fd) || clients.len() < MAX_CLIENTS
+}
+
 pub(super) fn close_client(fd: i32) {
     let Some(handle) = *SERVER.lock().unwrap() else {
         return;

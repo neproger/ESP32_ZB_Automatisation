@@ -25,8 +25,11 @@ const INDEX: &[u8] = include_bytes!("../../../web/ui/index.html.gz");
 const APP_JS: &[u8] = include_bytes!("../../../web/ui/app.js.gz");
 const APP_CSS: &[u8] = include_bytes!("../../../web/ui/app.css.gz");
 
+const SLOTS_FULL: &str = "Все слоты заняты, попробуйте позже";
 const GET_METHOD: httpd_method_t = http_method_HTTP_GET as httpd_method_t;
-const MAX_CLIENTS: usize = 8;
+/// Working WS sessions. Extra clients are rejected, never allowed to evict a
+/// live session. Keep one socket free for HTTP/page traffic.
+const MAX_CLIENTS: usize = 5;
 const CLIENT_QUEUE: usize = 64;
 const CLIENT_BYTES: usize = 16 * 1024;
 
@@ -78,13 +81,13 @@ pub fn start(domain: DomainHandle) -> bool {
     let mut config: httpd_config_t = unsafe { std::mem::zeroed() };
     config.server_port = 80;
     config.ctrl_port = 32768;
-    // `max_open_sockets` counts client sockets; httpd adds 3 internal ones.
-    // 8 clients + 3 internal = 11 of LWIP's 24, leaving DNS/weather/SNTP room.
-    config.max_open_sockets = MAX_CLIENTS as u16;
+    // 5 working + page/assets/HTTP. 8 + 3 internal = 11 of 24.
+    config.max_open_sockets = (MAX_CLIENTS + 3) as u16;
     config.max_uri_handlers = 8;
     config.max_resp_headers = 8;
     config.backlog_conn = 5;
-    config.lru_purge_enable = true;
+    // Never evict a live WS session to make room for a new one.
+    config.lru_purge_enable = false;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 2;
     // V2 used the HTTPD_DEFAULT_CONFIG stack/caps (4 KB, MALLOC_CAP_DEFAULT).
@@ -370,6 +373,21 @@ unsafe extern "C" fn model_handler(req: *mut httpd_req_t) -> esp_err_t {
     err
 }
 
+unsafe fn send_text(req: *mut httpd_req_t, text: &[u8]) {
+    if text.len() >= 126 {
+        return;
+    }
+    let mut frame = [0u8; 128];
+    frame[0] = 0x81;
+    frame[1] = text.len() as u8;
+    frame[2..2 + text.len()].copy_from_slice(text);
+    let fd = httpd_req_to_sockfd(req);
+    let sent = lwip_send(fd, frame.as_ptr() as *const c_void, 2 + text.len(), 0);
+    if sent < 0 {
+        log::warn!("ws: notice fd={fd} err={}", std::io::Error::last_os_error());
+    }
+}
+
 unsafe extern "C" fn ws_handler(req: *mut httpd_req_t) -> esp_err_t {
     let mut buf = [0u8; 640];
     let mut frame: httpd_ws_frame_t = std::mem::zeroed();
@@ -385,9 +403,14 @@ unsafe extern "C" fn ws_handler(req: *mut httpd_req_t) -> esp_err_t {
         return ESP_OK;
     }
     if buf[8] == control::SNAPSHOT || buf[8] == control::SNAPSHOT_STATE {
+        let fd = httpd_req_to_sockfd(req);
+        if !session::has_capacity(fd) {
+            log::warn!("ws: slots full, rejecting {fd}");
+            send_text(req, SLOTS_FULL.as_bytes());
+            return ESP_OK;
+        }
         // The web task registers the client atomically with the snapshot so
         // no delta can fall between registration and the snapshot read.
-        let fd = httpd_req_to_sockfd(req);
         let state_only = buf[8] == control::SNAPSHOT_STATE;
         if !request_snapshot(fd, state_only) {
             log::warn!("ws snapshot queue full, closing {fd}");

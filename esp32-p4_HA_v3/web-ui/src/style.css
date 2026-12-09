@@ -63,6 +63,14 @@ nav a.active {
 .link.ok {
   color: #4caf50;
 }
+.banner {
+  margin: 0.75rem 1.25rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid #8a6d3b;
+  border-radius: 8px;
+  background: #3a2f1b;
+  color: #f0c36d;
+}
 main {
   padding-bottom: 2rem;
 }

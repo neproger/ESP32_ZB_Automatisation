@@ -86,7 +86,8 @@ espflash flash --port COM11 --baud 921600 `
 
 - `CONFIG_LWIP_MAX_SOCKETS=24`, `CONFIG_LWIP_MAX_ACTIVE_TCP=32`,
   `TCP_MSL=10000`, `FIN_WAIT_TIMEOUT=5000`, `httpd max_open_sockets=8`:
-  8 клиентских + 3 внутренних httpd = 11 из 24; остаток — DNS/weather/SNTP и
+  5 рабочих WS + 3 под HTTP/страницу; 8 + 3 внутренних httpd = 11 из 24;
+  остаток — DNS/weather/SNTP и
   TIME_WAIT после reload. Меньший пул исчерпывался за 2–3 перезагрузки
   страницы и ронял все новые TCP-подключения (см.
   `docs/audits/WEB_TRANSPORT_LOAD_AUDIT.md`).

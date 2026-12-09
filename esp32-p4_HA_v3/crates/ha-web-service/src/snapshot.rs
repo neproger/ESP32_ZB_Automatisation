@@ -37,16 +37,12 @@ pub(super) fn snapshot_records(
 /// delta can be skipped between registration and the Domain read. Snapshot
 /// frames use their own queue and are not limited by the slow-client budget.
 pub(super) fn enqueue_snapshot(fd: i32, domain: &DomainHandle, state_only: bool) -> bool {
-    let mut victim = None;
     let result = {
         let mut clients = CLIENTS.lock().unwrap();
         if !clients.iter().any(|client| client.fd == fd) {
             if clients.len() >= MAX_CLIENTS {
-                // Browsers reconnect/reload; drop the oldest session instead of
-                // refusing the new one forever.
-                let old = clients.remove(0);
-                victim = Some(old.fd);
-                log::warn!("ws: evicting stale client {} for {fd}", old.fd);
+                log::warn!("ws: slots full, rejecting {fd}");
+                return false;
             }
             clients.push(Client {
                 fd,
@@ -78,9 +74,6 @@ pub(super) fn enqueue_snapshot(fd: i32, domain: &DomainHandle, state_only: bool)
         }
         enqueue_snapshot_frame(client, control::SYNC_END, &count.to_le_bytes())
     };
-    if let Some(fd) = victim {
-        close_client(fd);
-    }
     result
 }
 pub(super) fn build_model_blob(domain: &DomainHandle) -> Result<Vec<u8>, ()> {

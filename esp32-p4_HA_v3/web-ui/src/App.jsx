@@ -25,6 +25,7 @@ export default function App() {
   const [page, arg] = hash.replace(/^#\/?/, '').split('/')
   const current = page || 'entities'
   const online = store.status === 'online'
+  const notice = store.notice
 
   return (
     <>
@@ -48,8 +49,11 @@ export default function App() {
           </a>
         </nav>
         <SystemStatus />
-        <span className={'link' + (online ? ' ok' : '')}>{online ? 'подключено' : 'нет связи'}</span>
+        <span className={'link' + (online ? ' ok' : '')}>
+          {notice || (online ? 'подключено' : 'нет связи')}
+        </span>
       </header>
+      {notice && <div className="banner">{notice}</div>}
       <main>
         {current === 'automations' ? (
           <Automations />

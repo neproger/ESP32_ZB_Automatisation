@@ -59,7 +59,7 @@ def ws_send(sock, payload):
 
 
 def ws_recv(sock):
-    _, first = exact(sock, 2)
+    opcode, first = exact(sock, 2)
     length = first & 0x7F
     if length == 126:
         length = struct.unpack("!H", exact(sock, 2))[0]
@@ -67,7 +67,7 @@ def ws_recv(sock):
         length = struct.unpack("!Q", exact(sock, 8))[0]
     if first & 0x80:
         exact(sock, 4)
-    return exact(sock, length)
+    return opcode & 0x0F, exact(sock, length)
 
 
 def snapshot(sock, timeout):
@@ -77,13 +77,18 @@ def snapshot(sock, timeout):
     while time.monotonic() < deadline:
         sock.settimeout(max(0.05, deadline - time.monotonic()))
         try:
-            frame = ws_recv(sock)
+            opcode, frame = ws_recv(sock)
         except (socket.timeout, EOFError):
             break
+        if opcode == 0x01:
+            return -1
+        if opcode in (0x09, 0x0A):  # PING/PONG heartbeat
+            continue
         frames += 1
         if len(frame) > 1 and frame[1] == SYNC_END:
             return frames
-    return frames
+    # Negative means the snapshot never reached SYNC_END.
+    return -frames
 
 
 def http_get(host, timeout):
@@ -106,13 +111,17 @@ def main():
     parser.add_argument("--clients", type=int, default=3)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--timeout", type=float, default=4.0)
+    parser.add_argument("--check-slots", action="store_true")
+    parser.add_argument("--idle", type=float, default=0, help="idle seconds before reuse check")
     args = parser.parse_args()
 
     socks = [ws_open(args.host, args.timeout) for _ in range(args.clients)]
     failures = []
+    last_results = []
     try:
         for round_no in range(args.rounds):
             frames = [snapshot(sock, args.timeout) for sock in socks]
+            last_results = frames
             try:
                 latency = http_get(args.host, args.timeout)
             except Exception as error:
@@ -122,9 +131,50 @@ def main():
                 "round %d: frames=%s GET=%s"
                 % (round_no, frames, "%.2fs" % latency if latency else "FAIL")
             )
-            if any(count < 17 for count in frames):
+            bad = [
+                count
+                for count in frames
+                if count == 0 or (count < 0 and not args.check_slots)
+            ]
+            if bad:
                 failures.append("round %d: incomplete snapshot %s" % (round_no, frames))
             time.sleep(0.5)
+
+        if args.idle and socks:
+            time.sleep(args.idle)
+            idle_frames = snapshot(socks[0], args.timeout)
+            print("after %.0fs idle: frames=%d" % (args.idle, idle_frames))
+            if idle_frames <= 0:
+                failures.append("idle client lost its session")
+
+        if args.check_slots:
+            extra = ws_open(args.host, args.timeout)
+            extra.settimeout(args.timeout)
+            try:
+                opcode, text = ws_recv(extra)
+                if opcode != 0x01:
+                    failures.append("extra client got opcode %s, not text" % opcode)
+                else:
+                    print("rejected: %s" % text.decode("utf-8", "replace"))
+            except (socket.timeout, EOFError) as error:
+                failures.append("extra client was not rejected: %s" % error)
+            finally:
+                extra.close()
+
+            accepted = [i for i, count in enumerate(last_results) if count > 0]
+            if not accepted:
+                failures.append("no client completed a snapshot")
+            else:
+                socks[accepted[0]].close()
+                time.sleep(0.5)
+                replacement = ws_open(args.host, args.timeout)
+                try:
+                    frames = snapshot(replacement, args.timeout)
+                    print("after slot release: frames=%d" % frames)
+                    if frames <= 0:
+                        failures.append("released slot was not reusable")
+                finally:
+                    replacement.close()
     finally:
         for sock in socks:
             sock.close()

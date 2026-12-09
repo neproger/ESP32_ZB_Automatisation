@@ -17,6 +17,7 @@ let mode = 'live' // 'sync' | 'live'
 let pending = []
 let version = 0
 let status = 'connecting'
+let notice = ''
 let socket = null
 const listeners = new Set()
 let lastSeq = -1
@@ -167,6 +168,7 @@ function connect() {
   socket = new WebSocket(wsUrl())
   socket.binaryType = 'arraybuffer'
   socket.onopen = () => {
+    notice = ''
     status = 'online'
     lastSeq = -1
     emit()
@@ -179,11 +181,20 @@ function connect() {
     pending = []
     setLive(false)
     emit()
-    setTimeout(connect, reconnectDelay)
-    reconnectDelay = Math.min(reconnectDelay * 2, 5000)
+    setTimeout(connect, notice ? 15000 : reconnectDelay)
+    if (!notice) reconnectDelay = Math.min(reconnectDelay * 2, 5000)
   }
   socket.onerror = () => socket.close()
-  socket.onmessage = (ev) => onFrame(ev.data)
+  socket.onmessage = (ev) => {
+    if (typeof ev.data === 'string') {
+      notice = ev.data
+      status = 'full'
+      emit()
+      socket.close()
+      return
+    }
+    onFrame(ev.data)
+  }
 }
 
 connect()
@@ -198,6 +209,9 @@ export const store = {
   },
   get status() {
     return status
+  },
+  get notice() {
+    return notice
   },
   get locations() {
     return model.locations
