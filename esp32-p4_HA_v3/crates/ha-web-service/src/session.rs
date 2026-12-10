@@ -2,15 +2,17 @@
 
 use super::*;
 
-/// Frames per client per tick; keeps the httpd work queue bounded.
-const FLUSH_FRAMES_MAX: usize = 8;
+/// Exactly one WS send may be in flight at a time. httpd is a single task;
+/// serializing frames keeps the ctrl queue empty and lets every client progress.
+const MAX_INFLIGHT: usize = 1;
+static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 struct Pending {
-    fd: i32,
     bytes: Vec<u8>,
 }
 
 unsafe extern "C" fn ws_sent(err: esp_err_t, fd: i32, arg: *mut c_void) {
+    INFLIGHT.fetch_sub(1, Ordering::Relaxed);
     let pending = Box::from_raw(arg as *mut Pending);
     if err != ESP_OK {
         log::warn!("ws: async send fd={fd} len={} err={err}", pending.bytes.len());
@@ -118,26 +120,26 @@ pub(super) fn flush() {
             log::debug!("ws: dropping stale clients {stale:?}");
         }
         for client in clients.iter_mut() {
+            if INFLIGHT.load(Ordering::Relaxed) >= MAX_INFLIGHT {
+                break;
+            }
             if !client.ready {
                 continue;
             }
-            let fd = client.fd;
-            let mut budget = FLUSH_FRAMES_MAX;
-            while budget > 0 {
-                let Some(bytes) = client.queue.pop_front() else {
-                    break;
-                };
-                client.bytes -= bytes.len();
-                sends.push((fd, bytes));
-                budget -= 1;
-            }
+            let Some(bytes) = client.queue.pop_front() else {
+                continue;
+            };
+            client.bytes -= bytes.len();
+            sends.push((client.fd, bytes));
+            break;
         }
     }
     for (fd, bytes) in sends {
-        let pending = Box::new(Pending { fd, bytes });
+        let pending = Box::new(Pending { bytes });
         let arg = Box::into_raw(pending) as *mut c_void;
         let pending_ptr = arg as *mut Pending;
         let mut frame = ws_frame(unsafe { (*pending_ptr).bytes.as_slice() });
+        INFLIGHT.fetch_add(1, Ordering::Relaxed);
         let err = unsafe {
             httpd_ws_send_data_async(
                 handle as httpd_handle_t,
@@ -148,6 +150,7 @@ pub(super) fn flush() {
             )
         };
         if err != ESP_OK {
+            INFLIGHT.fetch_sub(1, Ordering::Relaxed);
             let bytes = unsafe { Box::from_raw(arg as *mut Pending) }.bytes;
             requeue(fd, bytes);
             log::debug!("ws: queue fd={fd} err={err}, retrying");
