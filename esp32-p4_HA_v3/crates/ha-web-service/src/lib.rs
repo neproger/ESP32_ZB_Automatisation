@@ -47,6 +47,8 @@ static SERVER: Mutex<Option<usize>> = Mutex::new(None);
 static MODEL_DOMAIN: Mutex<Option<DomainHandle>> = Mutex::new(None);
 static MODEL_BLOB: Mutex<Option<Arc<Vec<u8>>>> = Mutex::new(None);
 static MODEL_GEN: AtomicU32 = AtomicU32::new(0);
+static BOOTSTRAP_BLOB: Mutex<Option<Arc<Vec<u8>>>> = Mutex::new(None);
+static BOOTSTRAP_GEN: AtomicU32 = AtomicU32::new(0);
 static ASSETS: Mutex<Option<Assets>> = Mutex::new(None);
 struct Assets {
     index: &'static [u8],
@@ -69,6 +71,7 @@ pub fn start(domain: DomainHandle) -> bool {
     // `/model.bin` is rebuilt from Domain on demand, so the handler needs a handle.
     *MODEL_DOMAIN.lock().unwrap() = Some(domain.clone());
     *MODEL_BLOB.lock().unwrap() = None;
+    *BOOTSTRAP_BLOB.lock().unwrap() = None;
     // The gzip bundles are flash-resident; copying them into internal RAM
     // starves the ESP-Hosted TX path, which then dies under web traffic.
     *ASSETS.lock().unwrap() = Some(Assets {
@@ -79,8 +82,8 @@ pub fn start(domain: DomainHandle) -> bool {
     let mut config: httpd_config_t = unsafe { std::mem::zeroed() };
     config.server_port = 80;
     config.ctrl_port = 32768;
-    // 5 working + page/assets/HTTP. 8 + 3 internal = 11 of 24.
-    config.max_open_sockets = (MAX_CLIENTS + 3) as u16;
+    // 5 working + page/assets/HTTP/reconnects. 12 + 3 internal = 15 of 24.
+    config.max_open_sockets = (MAX_CLIENTS + 7) as u16;
     config.max_uri_handlers = 8;
     config.max_resp_headers = 8;
     config.backlog_conn = 5;
@@ -151,6 +154,11 @@ fn invalidate_model_cache() {
     MODEL_GEN.fetch_add(1, Ordering::Relaxed);
 }
 
+fn invalidate_bootstrap_cache() {
+    *BOOTSTRAP_BLOB.lock().unwrap() = None;
+    BOOTSTRAP_GEN.fetch_add(1, Ordering::Relaxed);
+}
+
 fn is_model_entity(entity: u32) -> bool {
     u8::try_from(entity)
         .ok()
@@ -200,6 +208,7 @@ fn drain(
                 if !web_visible(fact.entity) {
                     continue;
                 }
+                invalidate_bootstrap_cache();
                 let Some(record_len) = domain.entity_record_len(fact.entity).ok() else {
                     continue;
                 };
@@ -222,6 +231,7 @@ fn drain(
                 if !web_visible(fact.entity) {
                     continue;
                 }
+                invalidate_bootstrap_cache();
                 if let Ok(frame_type) = u8::try_from(fact.entity) {
                     remove(frame_type, fact.key(), payload);
                 }
@@ -376,24 +386,35 @@ unsafe extern "C" fn model_handler(req: *mut httpd_req_t) -> esp_err_t {
 }
 
 unsafe extern "C" fn bootstrap_handler(req: *mut httpd_req_t) -> esp_err_t {
-    let domain = MODEL_DOMAIN.lock().unwrap().clone();
-    let Some(domain) = domain else {
-        httpd_resp_send_err(
-            req,
-            httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
-            b"bootstrap unavailable\0".as_ptr() as *const c_char,
-        );
-        return ESP_FAIL;
-    };
-    let blob = match build_bootstrap_blob(&domain) {
-        Ok(blob) => blob,
-        Err(()) => {
-            httpd_resp_send_err(
-                req,
-                httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
-                b"bootstrap unavailable\0".as_ptr() as *const c_char,
-            );
-            return ESP_FAIL;
+    let cached = BOOTSTRAP_BLOB.lock().unwrap().clone();
+    let blob = match cached {
+        Some(blob) => blob,
+        None => {
+            let generation = BOOTSTRAP_GEN.load(Ordering::Relaxed);
+            let domain = MODEL_DOMAIN.lock().unwrap().clone();
+            let Some(domain) = domain else {
+                httpd_resp_send_err(
+                    req,
+                    httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
+                    b"bootstrap unavailable\0".as_ptr() as *const c_char,
+                );
+                return ESP_FAIL;
+            };
+            let blob = match build_bootstrap_blob(&domain) {
+                Ok(blob) => Arc::new(blob),
+                Err(()) => {
+                    httpd_resp_send_err(
+                        req,
+                        httpd_err_code_t_HTTPD_500_INTERNAL_SERVER_ERROR,
+                        b"bootstrap unavailable\0".as_ptr() as *const c_char,
+                    );
+                    return ESP_FAIL;
+                }
+            };
+            if BOOTSTRAP_GEN.load(Ordering::Relaxed) == generation {
+                *BOOTSTRAP_BLOB.lock().unwrap() = Some(Arc::clone(&blob));
+            }
+            blob
         }
     };
     httpd_resp_set_type(req, b"application/octet-stream\0".as_ptr() as *const c_char);
